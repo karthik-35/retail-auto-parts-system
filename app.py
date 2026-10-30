@@ -1,0 +1,369 @@
+import os
+
+import mysql.connector
+from dotenv import load_dotenv
+from flask import Flask, jsonify
+from flask import Flask, jsonify, render_template, request, session, redirect, url_for
+
+load_dotenv()
+
+app = Flask(__name__)
+app.secret_key = os.environ["FLASK_SECRET_KEY"]
+
+
+@app.route("/")
+def home():
+    return "Retail Auto Parts System is running!"
+
+
+@app.route("/parts")
+def get_parts():
+    connection = None
+    cursor = None
+
+    try:
+        connection = mysql.connector.connect(
+            host=os.getenv("MYSQL_HOST"),
+            port=int(os.getenv("MYSQL_PORT", "3306")),
+            user=os.getenv("MYSQL_USER"),
+            password=os.getenv("MYSQL_PASSWORD"),
+            database=os.getenv("MYSQL_DATABASE")
+        )
+
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT part_id, part_name, part_number, price "
+            "FROM parts ORDER BY part_id"
+        )
+
+        return jsonify(cursor.fetchall())
+
+    except mysql.connector.Error:
+        app.logger.exception("Database connection or query failed")
+        return jsonify({"error": "Unable to load parts"}), 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None and connection.is_connected():
+            connection.close()
+
+@app.route("/catalog")
+def catalog():
+    connection = None
+    cursor = None
+
+    try:
+        connection = mysql.connector.connect(
+            host=os.getenv("MYSQL_HOST"),
+            port=int(os.getenv("MYSQL_PORT", "3306")),
+            user=os.getenv("MYSQL_USER"),
+            password=os.getenv("MYSQL_PASSWORD"),
+            database=os.getenv("MYSQL_DATABASE")
+        )
+
+        cursor = connection.cursor(dictionary=True)
+
+        search = request.args.get("search", "").strip()
+
+        cursor.execute("""
+            SELECT part_id, part_name, part_number, price
+            FROM parts
+            WHERE part_name LIKE %s OR part_number LIKE %s
+            ORDER BY part_id
+        """, (f"%{search}%", f"%{search}%"))
+
+        parts = cursor.fetchall()
+
+        return render_template(
+            "catalog.html",
+            parts=parts,
+            search=search
+        )
+
+    except mysql.connector.Error:
+        app.logger.exception("Could not load catalog")
+        return "Unable to load the parts catalog.", 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None and connection.is_connected():
+            connection.close()
+
+@app.route("/cart/add/<int:part_id>", methods=["POST"])
+def add_to_cart(part_id):
+    cart = session.get("cart", {})
+
+    product_id = str(part_id)
+    cart[product_id] = min(cart.get(product_id, 0) + 1, 10)
+
+    session["cart"] = cart
+
+    return redirect(url_for("view_cart"))
+
+
+
+@app.route("/cart")
+def view_cart():
+    cart = session.get("cart", {})
+    items = []
+    total = 0
+
+    connection = None
+    cursor = None
+
+    try:
+        if cart:
+            connection = mysql.connector.connect(
+                host=os.getenv("MYSQL_HOST"),
+                port=int(os.getenv("MYSQL_PORT", "3306")),
+                user=os.getenv("MYSQL_USER"),
+                password=os.getenv("MYSQL_PASSWORD"),
+                database=os.getenv("MYSQL_DATABASE")
+            )
+
+            cursor = connection.cursor(dictionary=True)
+
+            for part_id, quantity in cart.items():
+                cursor.execute("""
+                    SELECT part_name, price
+                    FROM parts
+                    WHERE part_id = %s
+                """, (part_id,))
+
+                part = cursor.fetchone()
+
+                if part:
+                    quantity = int(quantity)
+                    price = part["price"]
+                    subtotal = price * quantity
+                    total += subtotal
+
+                    items.append({
+                        "part_id": part_id,
+                        "name": part["part_name"],
+                        "price": f"{price:.2f}",
+                        "quantity": quantity,
+                        "subtotal": f"{subtotal:.2f}"
+                    })
+
+        return render_template(
+            "cart.html",
+            items=items,
+            total=f"{total:.2f}"
+        )
+
+    except mysql.connector.Error:
+        app.logger.exception("Could not load shopping cart")
+        return "Unable to load shopping cart.", 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None and connection.is_connected():
+            connection.close()
+
+@app.route("/cart/remove/<int:part_id>", methods=["POST"])
+def remove_from_cart(part_id):
+    cart = session.get("cart", {})
+
+    cart.pop(str(part_id), None)
+
+    session["cart"] = cart
+
+    return redirect(url_for("view_cart"))
+
+@app.route("/cart/update/<int:part_id>/<action>", methods=["POST"])
+def update_cart(part_id, action):
+    cart = session.get("cart", {})
+    product_id = str(part_id)
+
+    if product_id in cart:
+        quantity = int(cart[product_id])
+
+        if action == "increase":
+            cart[product_id] = min(quantity + 1, 10)
+
+        elif action == "decrease":
+            if quantity > 1:
+                cart[product_id] = quantity - 1
+            else:
+                cart.pop(product_id)
+
+        session["cart"] = cart
+
+    return redirect(url_for("view_cart"))
+
+
+@app.route("/checkout", methods=["GET", "POST"])
+def checkout():
+    if not session.get("cart"):
+        return redirect(url_for("view_cart"))
+
+    saved = False
+    error = None
+
+    if request.method == "POST":
+        address = request.form.get("shipping_address", "").strip()
+
+        if len(address) < 10:
+            error = "Please enter a complete shipping address."
+        else:
+            session["shipping_address"] = address
+            saved = True
+
+    return render_template(
+        "checkout.html",
+        saved=saved,
+        error=error,
+        shipping_address=session.get("shipping_address", "")
+    )
+
+
+
+@app.route("/checkout/place-order", methods=["POST"])
+def place_demo_order():
+    cart = session.get("cart", {})
+    address = session.get("shipping_address", "").strip()
+
+    if not cart or len(address) < 10:
+        return redirect(url_for("checkout"))
+
+    # Temporary demo IDs. We will add customer login later.
+    customer_id = 1
+    store_id = 1
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = mysql.connector.connect(
+            host=os.getenv("MYSQL_HOST"),
+            port=int(os.getenv("MYSQL_PORT", "3306")),
+            user=os.getenv("MYSQL_USER"),
+            password=os.getenv("MYSQL_PASSWORD"),
+            database=os.getenv("MYSQL_DATABASE")
+        )
+
+        connection.start_transaction()
+        cursor = connection.cursor(dictionary=True)
+
+        order_products = []
+
+        # Check and lock available inventory
+        for part_id, quantity in sorted(
+            cart.items(), key=lambda item: int(item[0])
+        ):
+            quantity = int(quantity)
+
+            if not 1 <= quantity <= 10:
+                raise ValueError("Invalid product quantity.")
+
+            cursor.execute("""
+                SELECT p.part_id, p.part_name, p.price,
+                       i.quantity_on_hand
+                FROM inventory i
+                JOIN parts p ON p.part_id = i.part_id
+                WHERE i.store_id = %s AND i.part_id = %s
+                FOR UPDATE
+            """, (store_id, part_id))
+
+            part = cursor.fetchone()
+
+            if part is None:
+                raise ValueError(
+                    f"Part {part_id} is not stocked at this store."
+                )
+
+            if part["quantity_on_hand"] < quantity:
+                raise ValueError(
+                    f"Not enough stock for {part['part_name']}."
+                )
+
+            order_products.append((part, quantity))
+
+        # Create the customer order
+        cursor.execute("""
+            INSERT INTO customer_orders
+                (customer_id, store_id, order_status, shipping_address)
+            VALUES (%s, %s, %s, %s)
+        """, (customer_id, store_id, "PLACED", address))
+
+        order_id = cursor.lastrowid
+
+        # Save purchased items and deduct inventory
+        for part, quantity in order_products:
+            cursor.execute("""
+                INSERT INTO order_items
+                    (order_id, part_id, quantity, unit_price_at_order)
+                VALUES (%s, %s, %s, %s)
+            """, (
+                order_id,
+                part["part_id"],
+                quantity,
+                part["price"]
+            ))
+
+            cursor.execute("""
+                UPDATE inventory
+                SET quantity_on_hand = quantity_on_hand - %s
+                WHERE store_id = %s
+                  AND part_id = %s
+                  AND quantity_on_hand >= %s
+            """, (
+                quantity,
+                store_id,
+                part["part_id"],
+                quantity
+            ))
+
+            if cursor.rowcount != 1:
+                raise ValueError("Inventory update failed.")
+
+        connection.commit()
+
+        # Clear cart only after successful database commit
+        session.pop("cart", None)
+        session.pop("shipping_address", None)
+        session["last_order_id"] = order_id
+
+        return redirect(url_for("order_success"))
+
+    except (mysql.connector.Error, ValueError) as error:
+        if connection is not None:
+            connection.rollback()
+
+        app.logger.warning("Demo checkout failed: %s", error)
+
+        message = (
+            str(error) if isinstance(error, ValueError)
+            else "Unable to save the order. Please try again."
+        )
+
+        return render_template(
+            "checkout.html",
+            saved=False,
+            error=message,
+            shipping_address=address
+        ), 400
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None and connection.is_connected():
+            connection.close()
+
+
+@app.route("/order-success")
+def order_success():
+    order_id = session.get("last_order_id")
+
+    if not order_id:
+        return redirect(url_for("catalog"))
+
+    return render_template("order_success.html", order_id=order_id)
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
