@@ -16,8 +16,18 @@
     </nav>
 
     <div class="container py-5">
-        <h1>Auto Parts Catalog</h1>
-        <p class="text-muted">Browse our available auto parts.</p>
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <h1>Auto Parts Catalog</h1>
+                <p class="text-muted mb-0">
+                    Browse our available auto parts.
+                </p>
+            </div>
+
+            <a href="/orders" class="btn btn-outline-dark">
+                My Orders
+            </a>
+        </div>
         <form method="GET" action="/catalog" class="mb-4">
           <div class="input-group">
               <input

@@ -365,5 +365,59 @@ def order_success():
     return render_template("order_success.html", order_id=order_id)
 
 
+
+@app.route("/orders")
+def order_history():
+    # Temporary demo customer until login is implemented
+    customer_id = 1
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = mysql.connector.connect(
+            host=os.getenv("MYSQL_HOST"),
+            port=int(os.getenv("MYSQL_PORT", "3306")),
+            user=os.getenv("MYSQL_USER"),
+            password=os.getenv("MYSQL_PASSWORD"),
+            database=os.getenv("MYSQL_DATABASE")
+        )
+
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                co.order_id,
+                co.order_date,
+                co.order_status,
+                COALESCE(SUM(
+                    oi.quantity * oi.unit_price_at_order
+                ), 0) AS total
+            FROM customer_orders co
+            LEFT JOIN order_items oi
+                ON co.order_id = oi.order_id
+            WHERE co.customer_id = %s
+            GROUP BY
+                co.order_id,
+                co.order_date,
+                co.order_status
+            ORDER BY co.order_date DESC, co.order_id DESC
+        """, (customer_id,))
+
+        orders = cursor.fetchall()
+
+        return render_template("orders.html", orders=orders)
+
+    except mysql.connector.Error:
+        app.logger.exception("Could not load order history")
+        return "Unable to load order history.", 500
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None and connection.is_connected():
+            connection.close()
+
+
 if __name__ == "__main__":
     app.run(debug=True)
