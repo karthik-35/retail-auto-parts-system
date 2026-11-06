@@ -21,6 +21,7 @@
       {% endfor %}
         {% if session.get('customer_id') and not session.get('employee_id') %}<a class="nav-link {% if request.endpoint in ['returns.history', 'returns.order_returns'] %}active{% endif %}" href="{{ url_for('returns.history') }}">My Returns</a>{% endif %}
         {% if session.get('customer_id') and not session.get('employee_id') %}<a class="nav-link {% if request.blueprint == 'payments' %}active{% endif %}" href="{{ url_for('payments.history') }}">My Payments</a>{% endif %}
+        {% if session.get('customer_id') and not session.get('employee_id') %}<a class="nav-link" href="{{ url_for('customers.account') }}">My Account</a>{% endif %}
         {% if session.get('employee_id') %}<a class="nav-link" href="{{ url_for('admin.overview') }}">Admin</a>{% endif %}
         {% if session.get('customer_id') or session.get('employee_id') %}
         <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="nav-link" type="submit">Sign out</button></form>
@@ -28,7 +29,7 @@
     </div>
   </nav>
 </header>
-<div class="context-strip"><div class="container d-flex justify-content-between gap-2 flex-wrap"><span>Quality parts. Clear availability.</span><span>{% if session.get('display_name') %}Signed in as {{ session.display_name }}{% elif demo_mode %}Demo customer · Store {{ store_id }}{% else %}Welcome to your parts store{% endif %}</span></div></div>
+<div class="context-strip"><div class="container d-flex justify-content-between gap-2 flex-wrap"><a href="{{ url_for('customers.choose_store') }}">Store {{ store_id }} · Change store</a><span>{% if session.get('display_name') %}Signed in as {{ session.display_name }}{% elif demo_mode %}Demo customer{% else %}Welcome to your parts store{% endif %}</span></div></div>
 <main class="container py-4 py-lg-5" id="main">
   <div aria-live="polite">
   {% for category, message in get_flashed_messages(with_categories=true) %}

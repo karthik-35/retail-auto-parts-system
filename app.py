@@ -11,6 +11,7 @@ from orders import restore_inventory, load_order
 from returns import returns
 from purchasing import purchasing
 from payments import payments, insert_pending_payment, valid_amount, valid_method
+from customers import customers, current_store_id
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -65,7 +66,7 @@ def cart_summary():
                     FROM parts p LEFT JOIN inventory i
                         ON i.part_id = p.part_id AND i.store_id = %s
                     WHERE p.part_id = %s
-                """, (app.config["STORE_ID"], int(part_id)))
+                """, (current_store_id(), int(part_id)))
                 part = cursor.fetchone()
                 if part is None:
                     raise ValueError("A product in your cart is no longer available. Clear your cart to continue.")
@@ -121,7 +122,7 @@ def template_context():
         count = sum(get_cart().values())
     except ValueError:
         count = 0
-    return {"demo_mode": app.config["DEMO_MODE"], "cart_count": count, "store_id": app.config["STORE_ID"]}
+    return {"demo_mode": app.config["DEMO_MODE"], "cart_count": count, "store_id": current_store_id()}
 
 
 
@@ -206,7 +207,7 @@ def catalog():
               AND (%s = '' OR p.part_condition = %s)
               AND (%s = 0 OR i.quantity_on_hand > 0)
             ORDER BY """ + ordering[sort],
-            (app.config["STORE_ID"], f"%{search}%", f"%{search}%", condition, condition, int(stock_only)))
+            (current_store_id(), f"%{search}%", f"%{search}%", condition, condition, int(stock_only)))
         parts = cursor.fetchall()
     return render_template("catalog.html", parts=parts, search=search,
                            sort=sort, condition=condition, stock_only=stock_only)
@@ -221,7 +222,7 @@ def add_to_cart(part_id):
         return redirect(url_for("view_cart"))
     with database() as (_, cursor):
         cursor.execute("SELECT quantity_on_hand FROM inventory WHERE store_id = %s AND part_id = %s",
-                       (app.config["STORE_ID"], part_id))
+                       (current_store_id(), part_id))
         stock = cursor.fetchone()
     if not stock or quantity > min(stock["quantity_on_hand"], 10):
         flash("That quantity is unavailable. You can order up to 10 of each product, subject to stock.", "warning")
@@ -279,6 +280,13 @@ def checkout():
     if not get_cart():
         flash("Add a product before checking out.", "info")
         return redirect(url_for("view_cart"))
+    if request.method == "GET" and not session.get("shipping_address") and session.get("customer_id"):
+        with database() as (_, cursor):
+            cursor.execute("SELECT address FROM customers WHERE customer_id=%s", (session['customer_id'],))
+            customer = cursor.fetchone()
+        if customer and customer['address'] and 10 <= len(customer['address']) <= 255:
+            session['shipping_address'] = customer['address']
+            session.pop('checkout_token', None)
     if request.method == "POST":
         address = request.form.get("shipping_address", "").strip()
         if not 10 <= len(address) <= 255:
@@ -305,7 +313,7 @@ def place_demo_order():
         flash("Your cart or address changed. Review your checkout again.", "warning")
         return redirect(url_for("checkout"))
     current_customer_id = customer_id()
-    store_id = app.config["STORE_ID"]
+    store_id = current_store_id()
     try:
         payment_method = valid_method(request.form.get("payment_method", "SIMULATED_CARD"))
     except ValueError as error:
@@ -592,6 +600,7 @@ app.register_blueprint(admin)
 app.register_blueprint(returns)
 app.register_blueprint(purchasing)
 app.register_blueprint(payments)
+app.register_blueprint(customers)
 register_commands(app)
 
 

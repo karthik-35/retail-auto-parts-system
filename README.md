@@ -2,7 +2,7 @@
 
 A university Database Systems project built with Python, Flask, MySQL/InnoDB, Jinja HTML, Bootstrap 5, CSS, and JavaScript. It extends the original shopping application and preserves its route names and transactional checkout. Local URL: **http://127.0.0.1:5001**.
 
-No Phase III assignment/rubric file was present in this repository. The implementation follows the requested features and the inspected database schema; compare your course handout with the feature list before submission.
+The CSCE 4350.001 Fall 2026 project handout (provided as Project (3)(1).pdf) has now been reviewed. The required-feature completion work is tracked in the feature descriptions and tests below; final report and presentation deliverables also require the team’s own prior reports and contribution statements.
 
 ## Features
 
@@ -72,7 +72,7 @@ python app.py
 | `MYSQL_USER`, `MYSQL_PASSWORD` | Local MySQL credentials |
 | `MYSQL_DATABASE` | Existing or newly created schema |
 | `DEMO_MODE` | `true` keeps the shared customer 1 demo workflow; `false` requires customer sign-in |
-| `STORE_ID` | Store used by the customer catalog/checkout; defaults to 1 |
+| `STORE_ID` | Default shopping store before a session chooses a location; defaults to 1 |
 | `FLASK_DEBUG` | Defaults to `false`; use debug only for local development |
 | `SESSION_COOKIE_SECURE` | Enable for HTTPS; leave false for local HTTP |
 
@@ -99,6 +99,16 @@ flask --app app create-account --account customer --username CUSTOMER_USERNAME -
 Visit `/login` and choose Customer or Manager. `/admin/` requires an employee with role `Manager` or `Admin` (case-insensitive). `Staff`, customers, and anonymous users cannot access admin reads or writes. There are no hardcoded admin credentials or public role-assignment controls.
 
 With `DEMO_MODE=true`, anonymous customer activity is shared under customer 1. A signed-in customer always uses their own ID; managers must sign out and use a customer account to shop. Disable demo mode for separated customer accounts. Before any deployment beyond localhost, use HTTPS, turn off debugging/demo mode, use a production WSGI server, and use a shared login rate-limit store. The included rate limit is in memory, per process, intended for the local course demo.
+
+## Customer profiles and store selection
+
+New customers use **Sign in → Create an account** (`/register`). Signup records name, email, optional phone, default address, username, and a password hash. Duplicate usernames/emails are rejected by the existing unique constraints. Customer signup cannot create employees or manager roles.
+
+Signed-in customers edit their own contact details at **My Account** (`/account`). A new checkout can use their saved default address, which remains visible for review and editing. Updating a profile never rewrites a past order’s address, purchased prices, or password.
+
+**Change store** (`/stores`) lists all locations from MySQL. Selecting another store clears the cart and invalidates the checkout review; catalog stock, cart limits, and checkout deductions use that location. Cancellation and returns restore the original order’s store even if the customer later selects another location. The default is `STORE_ID`; the branch choice is per browsing session and is cleared on sign-in/sign-out. The existing database has two stores; no real stores or customer records were created during implementation.
+
+This feature uses existing tables with no migration. Its passing isolated test schema was `retail_auto_parts_test_68e3b155eaf4`.
 
 ## Customer returns
 
@@ -166,7 +176,7 @@ Checkout also remembers the displayed product prices in the signed session. If a
 
 Customer order details remain accessible to their owner for a known cancelled order URL, with a cancelled notice; the customer history never lists it. Admin history intentionally includes cancelled records. Product prices on existing orders are read from `order_items.unit_price_at_order`, even after the catalog price changes.
 
-The checkout is a course demonstration and **collects no payment**. Real payment/refund processing, supplier payment/notification processing, partial supplier receipts, email delivery, self-service registration/password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
+The checkout is a course demonstration and **collects no payment**. Real payment/refund processing, supplier payment/notification processing, partial supplier receipts, email delivery, self-service password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
 
 ## Tests
 
@@ -186,7 +196,7 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 
 Verification completed during implementation:
 
-- 108 unit tests passed; 60 real-MySQL integration tests passed (168 total).
+- 115 unit tests passed; 63 real-MySQL integration tests passed (178 total).
 - Checkout created orders/items and deducted stock; price snapshots and totals were correct.
 - Two simultaneous checkout POSTs created one order and deducted stock once; competing customers could not oversell the last units.
 - Two simultaneous cancellations, including a customer/admin race, restored stock once.
@@ -214,7 +224,7 @@ The test runs created `retail_auto_parts_test_c269da1c8031` and `retail_auto_par
 
 The end-to-end milestone used `retail_auto_parts_test_397c7dcfe062` while developing the form harness; the final 60-test passing run used `retail_auto_parts_test_f0248faa8fb4`. These are also retained. No schema migration or new dependency was needed.
 
-**Verification boundary:** the Python suites automate Flask HTTP requests, server-rendered form wiring, SQL constraints, and transactions. They do not run browser JavaScript or evaluate layout. The browser access host was unavailable during this milestone, so native confirmation dialogs, back/forward-cache behavior, keyboard interaction, and desktop/mobile visual checks remain manual. Mobile price/stock rows and cart totals now wrap, and long product names/numbers wrap within cards; these CSS changes still need that visual pass. Public self-service signup remains outside the existing application; local account creation and login are the supported, tested registration path.
+**Verification boundary:** the Python suites automate Flask HTTP requests, server-rendered form wiring, SQL constraints, and transactions. They do not run browser JavaScript or evaluate layout. The browser access host was unavailable during this milestone, so native confirmation dialogs, back/forward-cache behavior, keyboard interaction, and desktop/mobile visual checks remain manual. Mobile price/stock rows and cart totals now wrap, and long product names/numbers wrap within cards; these CSS changes still need that visual pass. Customer signup is available at `/register`; both web signup and local account creation are tested. Existing credentials are preserved.
 
 ## Demonstration and screenshots
 

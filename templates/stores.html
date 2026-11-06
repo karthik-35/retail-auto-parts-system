@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}Choose a store{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">SHOP BY LOCATION</p><h1>Choose your store</h1><p class="text-secondary">Stock and checkout use the selected store. Switching stores clears your cart.</p></div></div>
+<div class="row g-4">{% for store in stores %}<div class="col-md-6"><section class="card p-4 h-100"><h2 class="h5">{{ store.store_name }}</h2><p>{{ store.street_address }}<br>{{ store.city }}, {{ store.state_code }}{% if store.phone %}<br>{{ store.phone }}{% endif %}</p>
+{% if store.store_id == store_id %}<span class="status status-success">Selected store</span>{% else %}<form method="post" data-confirm="Switch stores and clear your cart?">{{ csrf() }}<input type="hidden" name="store_id" value="{{ store.store_id }}"><button class="btn btn-primary" type="submit">Shop this store</button></form>{% endif %}</section></div>{% else %}<p>No stores are available. Contact a manager.</p>{% endfor %}</div>
+{% endblock %}

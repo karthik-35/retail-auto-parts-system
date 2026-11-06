@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}{{ 'Create customer account' if registering else 'My account' }}{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">CUSTOMER DETAILS</p><h1>{{ 'Create customer account' if registering else 'My account' }}</h1><p class="text-secondary">Save contact details and a default shipping address for future purchases.</p></div></div>
+<section class="card p-4 mx-auto" style="max-width:720px">
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+<form method="post">{{ csrf() }}<div class="row g-3">
+{% for name, label, length, type, autocomplete in [('full_name','Full name',120,'text','name'), ('email','Email',150,'email','email'), ('phone','Phone (optional)',20,'tel','tel')] %}
+<div class="col-md-6"><label class="form-label" for="{{ name }}">{{ label }}</label><input class="form-control" id="{{ name }}" name="{{ name }}" type="{{ type }}" maxlength="{{ length }}" autocomplete="{{ autocomplete }}" value="{{ values.get(name) or '' }}" {% if name != 'phone' %}required{% endif %}></div>{% endfor %}
+<div class="col-12"><label class="form-label" for="address">Default shipping address</label><textarea class="form-control" id="address" name="address" rows="3" minlength="10" maxlength="255" autocomplete="street-address" required>{{ values.get('address') or '' }}</textarea></div>
+{% if registering %}
+<div class="col-12"><label class="form-label" for="username">Username</label><input class="form-control" id="username" name="username" minlength="3" maxlength="80" pattern="[A-Za-z0-9_.\-]+" autocomplete="username" value="{{ values.get('username', '') }}" required></div>
+{% for name, label in [('password','Password'),('confirm_password','Confirm password')] %}<div class="col-md-6"><label class="form-label" for="{{ name }}">{{ label }}</label><input class="form-control" type="password" id="{{ name }}" name="{{ name }}" minlength="12" maxlength="1024" autocomplete="new-password" required></div>{% endfor %}
+<p class="form-text">Use at least 12 characters. This creates a customer account only.</p>
+{% else %}<p class="text-secondary mb-0">Username: {{ values.username }}. Profile changes do not change your password or past orders.</p>{% endif %}
+</div><button class="btn btn-primary mt-4" type="submit">{{ 'Create account' if registering else 'Save contact details' }}</button></form>
+</section>{% endblock %}

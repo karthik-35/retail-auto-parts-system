@@ -1186,3 +1186,65 @@ class MySQLTests(unittest.TestCase):
             '--name', 'Invalid', '--email', 'missing-at-sign'], input=self.password + '\n' + self.password + '\n')
         self.assertNotEqual(result.exit_code, 0)
         self.assertEqual(self.scalar('SELECT COUNT(*) FROM customers'), before)
+
+    def test_customer_registration_profile_default_address_and_duplicate_signup(self):
+        username = 'signup-' + uuid4().hex[:16]
+        browser = app.test_client()
+        form = FormPage(browser.get('/register')).form('/register')
+        details = dict(full_name='Registered Customer', email=username+'@example.invalid', phone='555-0123',
+                       address='123 Profile Street, Chicago, IL 60601', username=username,
+                       password=self.password, confirm_password=self.password, employee_role='Manager')
+        before = self.scalar('SELECT COUNT(*) FROM employees')
+        response = submit(browser, form, **details)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request.path, '/login')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM employees'), before)
+        self.assertEqual(submit(browser, form, **details).status_code, 400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customers WHERE username=%s', (username,)), 1)
+        customer = self.sign_in_through_form(username)
+        self.post(f'/cart/add/{self.part}', client=customer)
+        checkout = customer.get('/checkout')
+        self.assertIn(b'123 Profile Street', checkout.data)
+        self.assertEqual(submit(customer, FormPage(checkout).form('/checkout/place-order')).status_code, 200)
+        with customer.session_transaction() as session:
+            order, identity = session['last_order_id'], session['customer_id']
+        old_hash = self.scalar('SELECT password_hash FROM customers WHERE customer_id=%s', (identity,))
+        profile = FormPage(customer.get('/account')).form('/account')
+        response = submit(customer, profile, full_name='Updated Customer', address='789 Future Street, Chicago, IL 60601', customer_id=self.other_customer)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.scalar('SELECT full_name FROM customers WHERE customer_id=%s', (identity,)), 'Updated Customer')
+        self.assertEqual(self.scalar('SELECT password_hash FROM customers WHERE customer_id=%s', (identity,)), old_hash)
+        self.assertEqual(self.scalar('SELECT shipping_address FROM customer_orders WHERE order_id=%s', (order,)), details['address'])
+        self.assertEqual(self.scalar('SELECT full_name FROM customers WHERE customer_id=%s', (self.other_customer,)), 'Other Test Customer')
+        self.post(f'/cart/add/{self.part}', client=customer)
+        self.assertIn(b'789 Future Street', customer.get('/checkout').data)
+
+    def test_customer_store_selection_checkout_and_cancellation_use_selected_inventory(self):
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO stores (store_name,street_address,city,state_code) VALUES ('Second Customer Store','2 Synthetic St','Dallas','TX')")
+            store = q.lastrowid
+            q.execute('INSERT INTO inventory (store_id,part_id,quantity_on_hand) VALUES (%s,%s,8)', (store, self.part))
+        token = self.prepare_checkout()
+        choose = FormPage(self.client.get('/stores')).form('/stores', store_id=store)
+        response = submit(self.client, choose)
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('cart', session)
+            self.assertNotIn('checkout_token', session)
+        order = self.place_order()
+        self.assertEqual(self.scalar('SELECT store_id FROM customer_orders WHERE order_id=%s', (order,)), store)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT quantity_on_hand FROM inventory WHERE store_id=%s AND part_id=%s', (store,self.part)), 6)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM checkout_requests WHERE token=%s', (token,)), 0)
+        self.post('/stores', store_id='1')
+        self.post(f'/orders/{order}/cancel')
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT quantity_on_hand FROM inventory WHERE store_id=%s AND part_id=%s', (store,self.part)), 8)
+
+    def test_customer_profile_duplicate_email_rolls_back(self):
+        customer = self.new_client(customer=self.other_customer)
+        profile = FormPage(customer.get('/account')).form('/account')
+        response = submit(customer, profile, full_name='Must not persist', email='demo@example.invalid',
+                          address='456 Synthetic Street, Chicago, IL 60601')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.scalar('SELECT full_name FROM customers WHERE customer_id=%s', (self.other_customer,)), 'Other Test Customer')
