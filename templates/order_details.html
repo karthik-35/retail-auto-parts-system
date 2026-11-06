@@ -5,4 +5,15 @@
 <div class="page-heading"><div><p class="eyebrow">ORDER DETAILS</p><h1>Order #{{ order.order_id }}</h1><p class="text-secondary mb-0">Placed {{ order.order_date }}</p></div>{{ status_badge(order.order_status) }}</div>
 {% if order.order_status == 'CANCELLED' %}<div class="alert alert-secondary">This order was cancelled and is hidden from your order list.</div>{% endif %}
 <div class="row g-4"><div class="col-lg-8"><section class="card overflow-hidden">{{ order_lines(items, total) }}</section></div><div class="col-lg-4"><section class="card p-4"><h2 class="h5">Shipping address</h2><p class="address">{{ order.shipping_address }}</p><hr>{{ cancel_button(order) }}{% if order.order_status != 'PLACED' %}<p class="text-secondary small mb-0">Cancellation is available only while an order is placed.</p>{% endif %}</section></div></div>
+{% if order.order_status in ['SHIPPED', 'DELIVERED'] %}
+<section class="card p-4 mt-4">
+  <h2 class="h5">Need to return an item?</h2>
+  <p class="text-secondary">Request a return for eligible quantities and follow its review status.</p>
+  <div>{% if session.get('customer_id') %}
+    <a class="btn btn-outline-primary" href="{{ url_for('returns.order_returns', order_id=order.order_id) }}">Manage item returns</a>
+  {% else %}
+    <a class="btn btn-outline-primary" href="{{ url_for('auth.login') }}">Sign in to request a return</a>
+  {% endif %}</div>
+</section>
+{% endif %}
 {% endblock %}

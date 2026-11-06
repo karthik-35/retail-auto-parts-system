@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}My Returns{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">YOUR RETURN REQUESTS</p><h1>My Returns</h1><p class="text-secondary mb-0">Track your requests and their review status.</p></div>
+  <a class="btn btn-primary" href="{{ url_for('order_history') }}">View my orders</a>
+</div>
+<p class="text-secondary">To request a return, open a shipped or delivered order and choose “Manage item returns”. Return requests do not issue refunds.</p>
+{% include 'return_history.html' %}
+{% endblock %}

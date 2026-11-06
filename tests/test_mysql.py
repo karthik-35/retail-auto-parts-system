@@ -279,3 +279,230 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual(sum(r.location.endswith('/order-success') for r in responses), 1)
         self.assertEqual(self.stock(), 0)
         self.assertEqual(self.scalar('SELECT COUNT(*) FROM order_items WHERE part_id=%s', (self.part,)), 1)
+
+    def return_order(self, quantity=3, status='SHIPPED'):
+        self.client = self.new_client(customer=1)
+        order = self.place_order(items=[(self.part, quantity)])
+        manager = self.new_client(employee=1)
+        transitions = {'PLACED': (), 'PROCESSING': ('PROCESSING',),
+                       'SHIPPED': ('PROCESSING', 'SHIPPED'),
+                       'DELIVERED': ('PROCESSING', 'SHIPPED', 'DELIVERED'),
+                       'CANCELLED': ('CANCELLED',)}
+        for target in transitions[status]:
+            self.post(f'/admin/orders/{order}/status', client=manager, status=target)
+        self.assertEqual(self.scalar('SELECT order_status FROM customer_orders WHERE order_id=%s', (order,)), status)
+        return order
+
+    def latest_return(self, order, part=None):
+        return self.scalar('SELECT COALESCE(MAX(return_id),0) FROM customer_returns WHERE order_id=%s AND part_id=%s',
+                           (order, part or self.part))
+
+    def request_item_return(self, order, quantity=1, version=None, client=None, part=None, reason='Part does not fit'):
+        part = part or self.part
+        if version is None:
+            version = self.latest_return(order, part)
+        return self.post(f'/orders/{order}/items/{part}/returns', client=client,
+                         quantity=quantity, reason=reason, return_version=version)
+
+    def review_item_return(self, return_id, decision='APPROVED', client=None):
+        return self.post(f'/admin/returns/{return_id}/review', client=client or self.new_client(employee=1), decision=decision)
+
+    def test_returns_request_approval_and_partial_return_limit(self):
+        order = self.return_order()
+        self.assertEqual(self.stock(), 9)
+        self.assertIn(b'Manage item returns', self.client.get(f'/orders/{order}').data)
+        form = self.client.get(f'/orders/{order}/returns')
+        self.assertEqual(form.status_code, 200)
+        self.assertIn(b'name="csrf_token"', form.data)
+        self.assertIn(b'name="return_version" value="0"', form.data)
+        self.assertIn(b'max="3"', form.data)
+        self.request_item_return(order, quantity=2, reason='<script>unsafe()</script>')
+        first = self.latest_return(order)
+        self.assertGreater(first, 0)
+        self.assertEqual(self.stock(), 9)
+        history = self.client.get('/returns').data
+        self.assertIn(f'Order #{order}'.encode(), history)
+        self.assertIn(b'&lt;script&gt;unsafe()', history)
+        self.assertNotIn(b'<script>unsafe()', history)
+        manager = self.new_client(employee=1)
+        self.assertIn(f'Return #{first}'.encode(), manager.get('/admin/returns').data)
+        self.review_item_return(first, client=manager)
+        self.assertEqual(self.stock(), 11)
+        self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (first,)), 'APPROVED')
+        self.assertIn(b'1 eligible', self.client.get(f'/orders/{order}/returns').data)
+        self.request_item_return(order, quantity=1)
+        second = self.latest_return(order)
+        self.assertNotEqual(first, second)
+        self.review_item_return(second)
+        self.assertEqual(self.stock(), 12)
+        self.request_item_return(order)
+        self.assertEqual(self.latest_return(order), second)
+        self.assertEqual(self.scalar('SELECT order_status FROM customer_orders WHERE order_id=%s', (order,)), 'SHIPPED')
+        self.assertIn(b'$37.50', self.client.get(f'/orders/{order}').data)
+        self.assertIn(f'Return #{first}'.encode(), manager.get('/admin/returns?status=APPROVED').data)
+
+    def test_returns_rejection_frees_quantity_but_old_submission_stays_stale(self):
+        order = self.return_order(status='DELIVERED')
+        self.request_item_return(order, quantity=3, version=0)
+        original = self.latest_return(order)
+        self.review_item_return(original, decision='REJECTED')
+        self.assertEqual(self.stock(), 9)
+        self.request_item_return(order, quantity=3, version=0)
+        self.assertEqual(self.latest_return(order), original)
+        self.request_item_return(order, quantity=3)
+        replacement = self.latest_return(order)
+        self.assertNotEqual(replacement, original)
+        self.review_item_return(replacement)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (original,)), 'REJECTED')
+
+    def test_returns_concurrent_duplicate_requests_create_one_pending_record(self):
+        order = self.return_order()
+        responses = self.concurrent_posts(f'/orders/{order}/items/{self.part}/returns',
+                                          [self.clone(self.client), self.clone(self.client)],
+                                          quantity=1, reason='Does not fit', return_version=0)
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customer_returns WHERE order_id=%s', (order,)), 1)
+        self.assertEqual(self.stock(), 9)
+        self.request_item_return(order, quantity=1)  # A fresh version still cannot create two pending requests.
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customer_returns WHERE order_id=%s', (order,)), 1)
+
+    def test_returns_concurrent_approvals_restore_stock_once(self):
+        order = self.return_order()
+        self.request_item_return(order, quantity=2)
+        record = self.latest_return(order)
+        responses = self.concurrent_posts(f'/admin/returns/{record}/review',
+                                          [self.new_client(employee=1), self.new_client(employee=1)], decision='APPROVED')
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        self.assertEqual(self.stock(), 11)
+        self.review_item_return(record)
+        self.review_item_return(record, decision='REJECTED')
+        self.assertEqual(self.stock(), 11)
+        self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (record,)), 'APPROVED')
+        self.request_item_return(order, quantity=1, version=0)
+        self.assertEqual(self.latest_return(order), record)
+
+    def test_returns_approval_and_rejection_race_have_one_final_decision(self):
+        order = self.return_order()
+        self.request_item_return(order, quantity=2)
+        record = self.latest_return(order)
+        barrier = Barrier(2)
+        def decide(decision):
+            client = self.new_client(employee=1)
+            barrier.wait(timeout=10)
+            return self.review_item_return(record, decision=decision, client=client)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(decide, ['APPROVED', 'REJECTED']))
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        status = self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (record,))
+        self.assertIn(status, ('APPROVED', 'REJECTED'))
+        self.assertEqual(self.stock(), 11 if status == 'APPROVED' else 9)
+
+    def test_returns_legacy_accepted_quantities_block_excess_approval(self):
+        for legacy_status in ('APPROVED', 'COMPLETED'):
+            with self.subTest(status=legacy_status):
+                self.part = self.new_part()
+                order = self.return_order()
+                with database(transaction=True) as (_, q):
+                    q.execute('INSERT INTO customer_returns (order_id,part_id,quantity,return_status) VALUES (%s,%s,2,%s)', (order, self.part, legacy_status))
+                    q.execute('UPDATE inventory SET quantity_on_hand=quantity_on_hand+2 WHERE store_id=1 AND part_id=%s', (self.part,))
+                legacy = self.latest_return(order)
+                self.request_item_return(order, quantity=2)
+                self.assertEqual(self.latest_return(order), legacy)
+                # A legacy pending request created outside the UI must be checked again at approval.
+                with database(transaction=True) as (_, q):
+                    q.execute("INSERT INTO customer_returns (order_id,part_id,quantity,return_status) VALUES (%s,%s,2,'REQUESTED')", (order, self.part))
+                    excessive = q.lastrowid
+                self.review_item_return(excessive)
+                self.assertEqual(self.stock(), 11)
+                self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (excessive,)), 'REQUESTED')
+                self.review_item_return(excessive, decision='REJECTED')
+                self.assertEqual(self.stock(), 11)
+
+    def test_returns_missing_inventory_rolls_back_approval(self):
+        part = self.new_part(stock=None)
+        self.client = self.new_client(customer=1)
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO customer_orders (customer_id,store_id,order_status,shipping_address) VALUES (1,1,'SHIPPED','Synthetic missing-stock fixture')")
+            order = q.lastrowid
+            q.execute('INSERT INTO order_items (order_id,part_id,quantity,unit_price_at_order) VALUES (%s,%s,2,12.50)', (order, part))
+        self.request_item_return(order, part=part)
+        record = self.latest_return(order, part)
+        self.review_item_return(record)
+        self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (record,)), 'REQUESTED')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM inventory WHERE store_id=1 AND part_id=%s', (part,)), 0)
+
+    def test_returns_restore_original_store_and_do_not_modify_payments(self):
+        self.client = self.new_client(customer=1)
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO stores (store_name,street_address,city,state_code) VALUES ('Synthetic Returns Store','1 Example Street','Chicago','IL')")
+            store = q.lastrowid
+            q.execute('INSERT INTO inventory (store_id,part_id,quantity_on_hand,reorder_level) VALUES (%s,%s,8,2)', (store, self.part))
+            q.execute("INSERT INTO customer_orders (customer_id,store_id,order_status,shipping_address) VALUES (1,%s,'DELIVERED','Synthetic return fixture')", (store,))
+            order = q.lastrowid
+            q.execute('INSERT INTO order_items (order_id,part_id,quantity,unit_price_at_order) VALUES (%s,%s,2,12.50)', (order, self.part))
+            q.execute("INSERT INTO payments (order_id,payment_method,amount,payment_status) VALUES (%s,'SIMULATED_CARD',25,'SUCCESS')", (order,))
+        self.request_item_return(order)
+        self.review_item_return(self.latest_return(order))
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT quantity_on_hand FROM inventory WHERE store_id=%s AND part_id=%s', (store, self.part)), 9)
+        self.assertEqual(self.scalar('SELECT payment_status FROM payments WHERE order_id=%s', (order,)), 'SUCCESS')
+        self.assertEqual(self.scalar('SELECT amount FROM payments WHERE order_id=%s', (order,)), Decimal('25'))
+
+    def test_returns_customer_ownership_authentication_and_csrf(self):
+        order = self.return_order()
+        self.request_item_return(order)
+        record = self.latest_return(order)
+        other = self.new_client(customer=self.other_customer)
+        self.assertEqual(other.get(f'/orders/{order}/returns').status_code, 404)
+        self.assertEqual(self.request_item_return(order, client=other).status_code, 404)
+        self.assertNotIn(f'Order #{order}'.encode(), other.get('/returns').data)
+        demo = self.new_client()
+        self.assertIn('/login', demo.get('/returns').location)
+        self.assertIn('/login', self.request_item_return(order, client=demo).location)
+        self.assertEqual(self.review_item_return(record, client=self.client).status_code, 403)
+        self.assertEqual(self.review_item_return(record, client=self.new_client(employee=self.staff)).status_code, 403)
+        self.assertEqual(self.client.post(f'/orders/{order}/items/{self.part}/returns').status_code, 400)
+        manager = self.new_client(employee=1)
+        self.assertEqual(manager.post(f'/admin/returns/{record}/review').status_code, 400)
+        self.assertEqual(self.stock(), 9)
+        self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (record,)), 'REQUESTED')
+
+    def test_returns_nonshipped_orders_and_unpurchased_parts_are_ineligible(self):
+        for status in ('PLACED', 'PROCESSING', 'CANCELLED'):
+            self.part = self.new_part()
+            order = self.return_order(status=status)
+            self.request_item_return(order)
+            self.assertEqual(self.latest_return(order), 0)
+        self.part = self.new_part()
+        order = self.return_order()
+        unpurchased = self.new_part()
+        self.assertEqual(self.request_item_return(order, part=unpurchased).status_code, 404)
+        self.assertEqual(self.latest_return(order, unpurchased), 0)
+
+    def test_returns_pending_requests_are_per_item(self):
+        self.client = self.new_client(customer=1)
+        second = self.new_part()
+        order = self.place_order(items=[(self.part, 2), (second, 2)])
+        manager = self.new_client(employee=1)
+        for status in ('PROCESSING', 'SHIPPED'):
+            self.post(f'/admin/orders/{order}/status', client=manager, status=status)
+        self.request_item_return(order, quantity=1)
+        self.request_item_return(order, part=second, quantity=2)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customer_returns WHERE order_id=%s', (order,)), 2)
+        self.review_item_return(self.latest_return(order))
+        self.review_item_return(self.latest_return(order, second))
+        self.assertEqual(self.stock(), 11)
+        self.assertEqual(self.stock(second), 12)
+
+    def test_returns_database_error_during_restock_preserves_pending_request(self):
+        order = self.return_order()
+        self.request_item_return(order)
+        record = self.latest_return(order)
+        with database(transaction=True) as (_, q):
+            # An isolated synthetic overflow forces a real MySQL error and transaction rollback.
+            q.execute('UPDATE inventory SET quantity_on_hand=2147483647 WHERE store_id=1 AND part_id=%s', (self.part,))
+        response = self.review_item_return(record)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.stock(), 2147483647)
+        self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (record,)), 'REQUESTED')

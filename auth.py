@@ -23,6 +23,19 @@ def current_customer_id():
     return session.get('customer_id', 1 if current_app.config['DEMO_MODE'] else None)
 
 
+def customer_login_required(view):
+    """Sensitive account actions require a real login, even in demo mode."""
+    @wraps(view)
+    def protected(*args, **kwargs):
+        if session.get('employee_id'):
+            abort(403)
+        if not session.get('customer_id'):
+            flash('Sign in as a customer to manage returns.', 'info')
+            return redirect(url_for('auth.login'))
+        return view(*args, **kwargs)
+    return protected
+
+
 def password_matches(stored, supplied):
     # Unknown/placeholder hashes are never accepted as plaintext passwords.
     valid_format = isinstance(stored, str) and stored.startswith(('scrypt:', 'pbkdf2:'))

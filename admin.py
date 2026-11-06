@@ -7,6 +7,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from auth import admin_required
 from db import database
 from orders import VALID_TRANSITIONS, transition_order, load_order
+from returns import RETURN_STATUSES, review_return
 
 admin = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -196,3 +197,37 @@ def contacts():
         cursor.execute('SELECT supplier_id, supplier_name, contact_email, phone FROM suppliers ORDER BY supplier_name')
         suppliers = cursor.fetchall()
     return render_template('admin/contacts.html', customers=customers, suppliers=suppliers)
+
+
+@admin.route('/returns')
+@admin_required
+def returns():
+    status = request.args.get('status', 'REQUESTED')
+    if status not in RETURN_STATUSES:
+        status = ''
+    with database() as (_, cursor):
+        cursor.execute('''
+            SELECT cr.return_id, cr.order_id, cr.return_date, cr.quantity, cr.reason,
+                   cr.return_status, co.order_status, co.store_id, c.full_name,
+                   p.part_name, p.part_number
+            FROM customer_returns cr JOIN customer_orders co ON co.order_id = cr.order_id
+            JOIN customers c ON c.customer_id = co.customer_id
+            JOIN parts p ON p.part_id = cr.part_id
+            WHERE (%s = '' OR cr.return_status = %s)
+            ORDER BY cr.return_date DESC, cr.return_id DESC
+        ''', (status, status))
+        records = cursor.fetchall()
+    return render_template('admin/returns.html', returns=records, status=status, statuses=RETURN_STATUSES)
+
+
+@admin.route('/returns/<int:return_id>/review', methods=['POST'])
+@admin_required
+def decide_return(return_id):
+    try:
+        target = request.form.get('decision', '')
+        review_return(return_id, target)
+        flash('Return approved. Inventory restored to the original store.' if target == 'APPROVED'
+              else 'Return rejected. Inventory was not changed.', 'success')
+    except ValueError as error:
+        flash(str(error), 'warning')
+    return redirect(url_for('admin.returns', status=''))

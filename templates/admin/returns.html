@@ -1,0 +1,40 @@
+{% extends 'admin/base.html' %}
+{% from 'macros.html' import csrf, status_badge %}
+{% block title %}Review returns{% endblock %}
+{% block heading %}Customer returns{% endblock %}
+{% block admin_content %}
+<p class="text-secondary">Approve after verifying that the returned units can be restocked. Approval restores stock to the order’s original store once. Rejection leaves stock unchanged. Neither action issues a refund.</p>
+<form method="get" class="d-flex align-items-end gap-2 mb-4">
+  <div><label class="form-label" for="return-status">Return status</label>
+    <select class="form-select" id="return-status" name="status">
+      <option value="" {% if not status %}selected{% endif %}>All statuses</option>
+      {% for option in statuses %}<option value="{{ option }}" {% if status == option %}selected{% endif %}>{{ option|capitalize }}</option>{% endfor %}
+    </select>
+  </div><button type="submit" class="btn btn-primary">Filter</button>
+</form>
+{% if returns %}
+<div class="row g-4">
+{% for record in returns %}
+  <div class="col-xl-6"><section class="card p-4 h-100">
+    <div class="d-flex align-items-center justify-content-between gap-3 mb-3"><h2 class="h5 mb-0">Return #{{ record.return_id }}</h2>{{ status_badge(record.return_status) }}</div>
+    <p><a href="{{ url_for('admin.order_details', order_id=record.order_id) }}">Order #{{ record.order_id }}</a> · {{ record.full_name }} · Store #{{ record.store_id }}<br><span class="small text-secondary">{{ record.return_date }} · Order {{ record.order_status|lower }}</span></p>
+    <p><strong>{{ record.part_name }}</strong><br><span class="small text-secondary">{{ record.part_number }} · Quantity {{ record.quantity }}</span></p>
+    <p class="flex-grow-1"><strong>Reason:</strong> {{ record.reason or 'No reason recorded' }}</p>
+    {% if record.return_status == 'REQUESTED' %}
+    <div class="d-flex gap-2 flex-wrap">
+      {% if record.order_status in ['SHIPPED', 'DELIVERED'] %}
+      <form method="post" action="{{ url_for('admin.decide_return', return_id=record.return_id) }}" data-confirm="Approve return #{{ record.return_id }} and restore {{ record.quantity }} units to the original store?">
+        {{ csrf() }}<input type="hidden" name="decision" value="APPROVED"><button class="btn btn-primary" type="submit">Approve &amp; restock</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('admin.decide_return', return_id=record.return_id) }}" data-confirm="Reject return #{{ record.return_id }}? Inventory will not change.">
+        {{ csrf() }}<input type="hidden" name="decision" value="REJECTED"><button class="btn btn-outline-danger" type="submit">Reject return</button>
+      </form>
+    </div>
+    {% if record.order_status not in ['SHIPPED', 'DELIVERED'] %}<p class="small text-secondary mt-3 mb-0">Approval is unavailable because this order has not shipped or is cancelled.</p>{% endif %}
+    {% else %}<p class="small text-secondary mb-0">This request has already been reviewed.</p>{% endif %}
+  </section></div>
+{% endfor %}
+</div>
+{% else %}<div class="empty-state"><h2 class="h5">No returns to review</h2><p class="text-secondary mb-0">No requests match the selected status.</p></div>{% endif %}
+{% endblock %}

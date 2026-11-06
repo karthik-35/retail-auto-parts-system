@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf, status_badge %}
+{% block title %}Returns for order #{{ order.order_id }}{% endblock %}
+{% block content %}
+<a class="d-inline-block mb-4" href="{{ url_for('order_details', order_id=order.order_id) }}">← Order details</a>
+<div class="page-heading"><div><p class="eyebrow">MANAGE YOUR RETURNS</p><h1>Returns for order #{{ order.order_id }}</h1><p class="text-secondary mb-0">Choose a quantity and tell us why you would like to return it.</p></div>{{ status_badge(order.order_status) }}</div>
+<p class="text-secondary">One request per item can await review at a time. Pending and accepted quantities count toward your return limit. Return requests do not issue refunds.</p>
+{% if not eligible %}<div class="alert alert-info">Return requests are available only for shipped or delivered orders.</div>{% endif %}
+<div class="row g-4 mb-5">
+{% for item in items %}
+  <div class="col-md-6"><section class="card p-4 h-100">
+    <h2 class="h5">{{ item.part_name }}</h2><p class="small text-secondary">{{ item.part_number }} · {{ item.quantity }} purchased · {{ item.available }} eligible</p>
+    {% if item.pending %}
+      <p class="text-secondary mb-0">A request for this item is awaiting review. Check its status below.</p>
+    {% elif eligible and item.available > 0 %}
+      <form method="post" action="{{ url_for('returns.request_return', order_id=order.order_id, part_id=item.part_id) }}">
+        {{ csrf() }}<input type="hidden" name="return_version" value="{{ item.version }}">
+        <label class="form-label" for="quantity-{{ item.part_id }}">Quantity to return</label>
+        <input class="form-control mb-3" type="number" id="quantity-{{ item.part_id }}" name="quantity" min="1" max="{{ item.available }}" step="1" value="1" required>
+        <label class="form-label" for="reason-{{ item.part_id }}">Reason for return</label>
+        <textarea class="form-control mb-2" id="reason-{{ item.part_id }}" name="reason" maxlength="255" rows="3" required aria-describedby="reason-help-{{ item.part_id }}"></textarea>
+        <p class="form-text mb-3" id="reason-help-{{ item.part_id }}">Briefly describe the issue, using up to 255 characters.</p>
+        <button class="btn btn-primary" type="submit">Request return</button>
+      </form>
+    {% elif eligible %}
+      <p class="text-secondary mb-0">All purchased units have already been requested or accepted for return.</p>
+    {% endif %}
+  </section></div>
+{% endfor %}
+</div>
+<h2 class="h4 mb-3">Requests for this order</h2>
+{% include 'return_history.html' %}
+{% endblock %}

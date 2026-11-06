@@ -8,6 +8,7 @@ from auth import auth, current_customer_id as customer_id
 from admin import admin
 from commands import register_commands
 from orders import restore_inventory, load_order
+from returns import returns
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -563,6 +564,7 @@ def cancel_order(order_id):
 
 app.register_blueprint(auth)
 app.register_blueprint(admin)
+app.register_blueprint(returns)
 register_commands(app)
 
 

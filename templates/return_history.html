@@ -1,0 +1,19 @@
+{% from 'macros.html' import status_badge %}
+{% if returns %}
+<div class="card overflow-hidden"><div class="table-responsive">
+  <table class="table align-middle mb-0">
+    <caption class="visually-hidden">Your return requests and review status</caption>
+    <thead><tr><th scope="col">Return / Order</th><th scope="col">Product</th><th scope="col">Quantity</th><th scope="col">Requested</th><th scope="col">Reason</th><th scope="col">Status</th></tr></thead>
+    <tbody>{% for record in returns %}
+      <tr>
+        <td><strong>#{{ record.return_id }}</strong><div><a href="{{ url_for('returns.order_returns', order_id=record.order_id) }}">Order #{{ record.order_id }}</a></div></td>
+        <td>{{ record.part_name }}<div class="small text-secondary">{{ record.part_number }}</div></td>
+        <td>{{ record.quantity }}</td><td>{{ record.return_date }}</td>
+        <td>{{ record.reason or 'No reason recorded' }}</td><td>{{ status_badge(record.return_status) }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+</div></div>
+{% else %}
+<div class="empty-state"><h2 class="h5">No return requests yet</h2><p class="text-secondary mb-0">Choose an eligible item from a shipped order to request a return.</p></div>
+{% endif %}
