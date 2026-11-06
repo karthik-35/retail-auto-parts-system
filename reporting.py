@@ -15,7 +15,7 @@ def report_period(period, value):
         raise ValueError('Choose a daily, weekly, or monthly report.')
     try:
         anchor = date.fromisoformat(value)
-        if len(value) != 10 or not 1001 <= anchor.year <= 9998:
+        if value != anchor.isoformat() or not 1001 <= anchor.year <= 9998:
             raise ValueError
     except (TypeError, ValueError):
         raise ValueError('Enter a valid report date (YYYY-MM-DD, years 1001–9998).') from None

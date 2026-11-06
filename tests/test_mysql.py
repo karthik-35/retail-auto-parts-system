@@ -1359,6 +1359,7 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual(self.scalar('SELECT quantity_on_hand FROM inventory WHERE store_id=%s AND part_id=%s',(store,self.part)),3)
         self.assertEqual(manager.get('/admin/reports?store_id=2147483647').status_code,404)
         self.assertEqual(manager.get('/admin/reports?store_id=abc').status_code,400)
+        self.assertEqual(manager.get('/admin/reports?date=2026-W45-5').status_code,400)
 
     def test_employee_report_preserves_inactive_roster_and_period_purchase_activity(self):
         username=self.create_workflow_account('manager')
@@ -1415,7 +1416,7 @@ class MySQLTests(unittest.TestCase):
         manager=self.new_client(employee=1)
         path=f'/admin/orders/{first}/delivery'
         form=FormPage(manager.get(path)).form(path)
-        for updates in [dict(expected_delivery_date='2026-02-30'),dict(expected_delivery_date='1000-01-01'),dict(tracking_number='x'*101)]:
+        for updates in [dict(expected_delivery_date='2026-02-30'),dict(expected_delivery_date='2026-W45-5'),dict(expected_delivery_date='1000-01-01'),dict(tracking_number='x'*101)]:
             self.assertEqual(submit(manager,form,**updates).status_code,400)
         self.assertEqual(self.scalar('SELECT COUNT(*) FROM deliveries WHERE order_id=%s',(first,)),0)
         tracking='UNIQUE-'+uuid4().hex

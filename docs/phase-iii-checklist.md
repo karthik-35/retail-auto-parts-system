@@ -42,7 +42,7 @@ The handout lists Phase III due November 20, 2026. Canvas schedule changes were 
 ## Verification and limitations
 
 - Unit suite: `python -m unittest discover -s tests -v` — 207 discovered, 133 passed, 74 MySQL tests intentionally skipped.
-- Isolated MySQL: `python scripts/run_mysql_tests.py` — all 74 passed. Final feature run used `retail_auto_parts_test_49a0b72b4ecb`; generated schemas are retained, never dropped.
+- Isolated MySQL: `python scripts/run_mysql_tests.py` — all 74 passed. The final regression run used `retail_auto_parts_test_656a99ceb102`; generated schemas are retained, never dropped.
 - Regression coverage includes authentication, every POST’s CSRF check, role revocation, customer ownership, duplicate/concurrent requests, price changes, rollback, stock restoration, report boundaries, and delivery/cancellation races.
 - Headless Chrome used an isolated test schema and fresh browser contexts: registration/login, store-change confirmation, cart, saved address, checkout JavaScript, manager delivery planning, fulfillment confirmation, and customer tracking passed. Sixteen pages passed navigation/overflow checks at 1365, 390, and 320 pixels (48 page/width checks), with no JavaScript errors. Account, report, and delivery screenshots were visually reviewed at desktop and mobile widths.
 - Ten read-only HTTP checks passed against the restarted development server at `127.0.0.1:5001`, including catalog/search and protected admin redirects.

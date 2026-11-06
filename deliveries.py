@@ -39,7 +39,7 @@ def delivery_fields(form):
     if raw_date:
         try:
             expected = date.fromisoformat(raw_date)
-            if len(raw_date) != 10 or expected.year < 1000:
+            if raw_date != expected.isoformat() or expected.year < 1000:
                 raise ValueError
         except ValueError:
             raise ValueError('Enter a valid expected delivery date (YYYY-MM-DD).') from None

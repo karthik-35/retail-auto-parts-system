@@ -223,6 +223,7 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 Verification completed during implementation:
 
 - 133 unit tests passed; 74 real-MySQL integration tests passed (207 total).
+- The final full regression run used `retail_auto_parts_test_656a99ceb102` after tightening report/delivery date validation to accept only calendar dates that browser date fields can display.
 - Delivery tests covered the rendered scheduling-to-fulfillment flow, own-customer access, readonly final records, invalid dates, unique tracking failures, stale edits, simultaneous creation, and scheduling/cancellation races. The passing isolated schema was `retail_auto_parts_test_49a0b72b4ecb`.
 - Report tests verified leap years and year/month/week boundaries, start/end timestamps, store scoping, cancelled-order separation, saved prices, payment join duplication, inactive personnel, and purchase activity. The passing isolated schema was `retail_auto_parts_test_230c47ab0eaf`.
 - Employee/store administration covered staff login and store scoping, password preservation, deactivation with retained purchase history, stale roles, self-demotion prevention, and concurrent store creation. The passing isolated schema was `retail_auto_parts_test_ba53c9bfafa4`.

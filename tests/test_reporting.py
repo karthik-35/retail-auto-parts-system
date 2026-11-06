@@ -20,7 +20,7 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(report_period(period,value),tuple(date.fromisoformat(v) for v in expected))
 
     def test_invalid_periods_and_dates(self):
-        for period,value in [('year','2026-01-01'),('day','2026-02-30'),('month','9999-12-31'),('day','20260101'),('day','0001-01-01')]:
+        for period,value in [('year','2026-01-01'),('day','2026-02-30'),('month','9999-12-31'),('day','20260101'),('day','2026-W45-5'),('day','0001-01-01')]:
             with self.subTest(period=period,value=value), self.assertRaises(ValueError):
                 report_period(period,value)
 

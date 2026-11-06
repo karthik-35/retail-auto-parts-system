@@ -24,7 +24,7 @@ class DeliveryTests(unittest.TestCase):
         self.order=dict(order_id=1,order_status='PLACED',order_date=datetime(2026,11,6))
 
     def test_invalid_dates_and_tracking(self):
-        for value in ['bad','2026-02-30','20261106','0001-01-01']:
+        for value in ['bad','2026-02-30','20261106','2026-W45-5','0001-01-01']:
             with self.subTest(date=value),self.assertRaises(ValueError):
                 delivery_fields({'expected_delivery_date':value})
         for tracking in ['a'*101,'TEST\n123']:

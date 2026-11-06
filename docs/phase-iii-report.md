@@ -87,13 +87,14 @@ Multi-table writes commit together or roll back. Checkout locks stock in sorted 
 | Inventory or database failure halfway through an operation | Roll back all lines and status changes; regression tests induce actual constraint failures in isolated schemas |
 | Report values could multiply across payment attempts | Aggregate line facts before joins; report tests include multiple historical attempts and saved-price changes |
 | New report SQL used a MySQL reserved alias | Real-MySQL tests caught the syntax error; renamed the alias and reran all tests |
+| Python accepted ISO week dates that calendar inputs cannot display | Require canonical `YYYY-MM-DD` dates and add unit/MySQL regression cases for both report and delivery forms |
 | Delivery planning could race with cancellation | Share the customer-order lock and reject terminal/stale records, preserving cancellation and stock invariants |
 | Existing server could serve stale code | Confirm the listening process’s project directory, restart that server, and verify port 5001 routes over HTTP |
 | Testing risked existing course data | Generate separate MySQL schemas and synthetic accounts/orders; compare all development-table row fingerprints before/after |
 
 ## Test evidence
 
-Final feature verification on November 6, 2026: **133 unit tests and 74 isolated MySQL integration tests passed (207 total)**. Unit discovery intentionally skips integration cases; the isolated runner executes them separately with real InnoDB transactions and constraints. The final feature schema was `retail_auto_parts_test_49a0b72b4ecb`; it remains available for inspection.
+Final verification on November 6, 2026: **133 unit tests and 74 isolated MySQL integration tests passed (207 total)**. Unit discovery intentionally skips integration cases; the isolated runner executes them separately with real InnoDB transactions and constraints. The final regression schema was `retail_auto_parts_test_656a99ceb102`; it remains available for inspection. The earlier delivery-feature schema `retail_auto_parts_test_49a0b72b4ecb` was also used for the headless browser checks.
 
 Coverage includes customer/manager login and ownership, CSRF on every POST route, revoked roles, signup/profile uniqueness, multi-store inventory, checkout replay/overselling/price changes, cancellation, returns, supplier receipts, payment attempts/transitions, personnel deactivation, concurrent store creation, report date/store boundaries and join accuracy, delivery tracking uniqueness, stale updates, and delivery/cancellation races. Rendered HTML form tests verify the actual field names, hidden tokens, selected values and links through a complete customer/manager workflow.
 
