@@ -1,0 +1,12 @@
+{% extends 'admin/base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}Payments for order #{{ order.order_id }}{% endblock %}{% block heading %}Order #{{ order.order_id }} payments{% endblock %}
+{% block admin_content %}
+<a class="d-inline-block mb-4" href="{{ url_for('admin.order_details', order_id=order.order_id) }}">← Order details</a>
+{% include 'payment_summary.html' %}
+{% if can_create %}
+<section class="card p-4"><h2 class="h5">Create a pending payment</h2><p class="text-secondary">Records a new attempt for the full saved order total. Previous failed attempts are retained.</p>
+<form method="post" action="{{ url_for('payments.create', order_id=order.order_id) }}" data-confirm="Create a pending demo payment for this order? No money will be collected.">
+{{ csrf() }}<input type="hidden" name="payment_version" value="{{ payment_version }}"><label class="form-label" for="payment_method">Demo payment method</label><select class="form-select mb-3" name="payment_method" id="payment_method" required>{% for value, label in methods.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select><button type="submit" class="btn btn-primary">Create pending attempt · ${{ '%.2f'|format(total) }}</button>
+</form></section>
+{% elif not records %}<p class="text-secondary">No payment can be created for a cancelled order, an order without items, or a total above $99,999,999.99.</p>{% endif %}
+{% endblock %}

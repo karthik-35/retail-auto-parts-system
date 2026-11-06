@@ -2,4 +2,5 @@
 {% block title %}Order confirmed{% endblock %}
 {% block content %}
 <section class="confirmation card p-4 p-lg-5 mb-4 text-center"><span class="confirmation-icon mx-auto" aria-hidden="true">✓</span><p class="eyebrow mt-4">THANK YOU FOR YOUR ORDER</p><h1>Order #{{ order.order_id }} confirmed</h1><p class="text-secondary">Your parts have been reserved. You can follow your order from My Orders.</p><div>{{ status_badge(order.order_status) }}</div><div class="mt-4 d-flex gap-2 justify-content-center flex-wrap"><a href="{{ url_for('order_details', order_id=order.order_id) }}" class="btn btn-primary">View order details</a><a href="{{ url_for('catalog') }}" class="btn btn-outline-secondary">Continue shopping</a></div></section><section class="card overflow-hidden">{{ order_lines(items, total) }}</section>
+<p class="mt-4">Demo checkout does not collect money. <a href="{{ url_for('payments.order_history', order_id=order.order_id) }}">{{ 'View your payment status' if session.get('customer_id') else 'Sign in to view payment status' }}</a>.</p>
 {% endblock %}

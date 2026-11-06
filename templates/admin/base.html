@@ -1,6 +1,10 @@
 {% extends 'base.html' %}
 {% block content %}
 <div class="page-heading"><div><p class="eyebrow">STORE MANAGEMENT</p><h1>{% block heading %}Dashboard{% endblock %}</h1></div><span class="status">Manager access</span></div>
-<nav class="admin-tabs" aria-label="Administration">{% for endpoint, label in [('overview', 'Overview'), ('orders', 'Orders'), ('returns', 'Returns'), ('products', 'Products'), ('inventory', 'Inventory'), ('contacts', 'Customers & suppliers')] %}<a class="btn btn-sm {{ 'btn-primary' if request.endpoint == 'admin.' + endpoint else 'btn-outline-secondary' }}" href="{{ url_for('admin.' + endpoint) }}">{{ label }}</a>{% endfor %}<a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'purchasing' else 'btn-outline-secondary' }}" href="{{ url_for('purchasing.index') }}">Supplier orders</a></nav>
+<nav class="admin-tabs" aria-label="Administration">
+  {% for endpoint, label in [('overview', 'Overview'), ('orders', 'Orders'), ('returns', 'Returns'), ('products', 'Products'), ('inventory', 'Inventory'), ('contacts', 'Customers & suppliers')] %}<a class="btn btn-sm {{ 'btn-primary' if request.endpoint == 'admin.' + endpoint else 'btn-outline-secondary' }}" href="{{ url_for('admin.' + endpoint) }}">{{ label }}</a>{% endfor %}
+  <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'purchasing' else 'btn-outline-secondary' }}" href="{{ url_for('purchasing.index') }}">Supplier orders</a>
+  <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'payments' else 'btn-outline-secondary' }}" href="{{ url_for('payments.admin_history') }}">Payments</a>
+</nav>
 {% block admin_content %}{% endblock %}
 {% endblock %}

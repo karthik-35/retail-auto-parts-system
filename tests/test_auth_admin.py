@@ -40,7 +40,7 @@ class AuthAdminTests(unittest.TestCase):
     def test_every_admin_route_requires_authentication(self):
         for rule in app.url_map.iter_rules():
             if rule.rule.startswith('/admin'):
-                path = rule.rule.replace('<int:order_id>', '1').replace('<int:part_id>', '1').replace('<int:return_id>', '1')
+                path = rule.rule.replace('<int:order_id>', '1').replace('<int:part_id>', '1').replace('<int:return_id>', '1').replace('<int:payment_id>', '1')
                 if 'GET' in rule.methods:
                     self.assertEqual(self.client.get(path).status_code, 302, path)
                 if 'POST' in rule.methods:

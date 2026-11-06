@@ -1,0 +1,7 @@
+{% extends 'admin/base.html' %}
+{% block title %}Manage payments{% endblock %}{% block heading %}Payments{% endblock %}
+{% block admin_content %}
+<p class="text-secondary">Review demo payment records. Open an order to manage its attempts and statuses.</p>
+<form method="get" class="d-flex align-items-end gap-2 mb-4"><div><label class="form-label" for="status">Payment status</label><select name="status" id="status" class="form-select"><option value="">All statuses</option>{% for option in statuses %}<option value="{{ option }}" {% if status == option %}selected{% endif %}>{{ option|capitalize }}</option>{% endfor %}</select></div><button class="btn btn-primary" type="submit">Filter</button></form>
+{% set manager = true %}<section class="card overflow-hidden">{% include 'payment_records.html' %}</section>
+{% endblock %}

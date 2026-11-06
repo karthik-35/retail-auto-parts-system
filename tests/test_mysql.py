@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier
 from uuid import uuid4
+from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 os.environ.setdefault('FLASK_SECRET_KEY', 'isolated-test-secret')
@@ -139,6 +140,8 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual(ids[0], ids[1])
         self.assertEqual(self.stock(), 10)
         self.assertEqual(self.scalar('SELECT COUNT(*) FROM checkout_requests WHERE token=%s', (token,)), 1)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (ids[0],)), 1)
+        self.assertEqual(self.scalar('SELECT amount FROM payments WHERE order_id=%s', (ids[0],)), Decimal('25.00'))
 
     def test_simultaneous_cancellations_restore_inventory_once(self):
         order = self.place_order()
@@ -557,6 +560,263 @@ class MySQLTests(unittest.TestCase):
         before = self.scalar('SELECT COUNT(*) FROM supplier_orders')
         self.assertEqual(self.post('/admin/supplier-orders/new', client=manager, **values).status_code, 400)
         self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
+
+    def payment_id(self, order):
+        return self.scalar('SELECT MAX(payment_id) FROM payments WHERE order_id=%s', (order,))
+
+    def payment_status(self, payment):
+        return self.scalar('SELECT payment_status FROM payments WHERE payment_id=%s', (payment,))
+
+    def review_payment(self, payment, target, expected='PENDING', client=None):
+        return self.post(f'/admin/payments/{payment}/status', client=client or self.new_client(employee=1),
+                         payment_status=target, expected_status=expected)
+
+    def legacy_payment_order(self):
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO customer_orders (customer_id,store_id,shipping_address) VALUES (1,1,'Synthetic payment order')")
+            order = q.lastrowid
+            q.execute('INSERT INTO order_items (order_id,part_id,quantity,unit_price_at_order) VALUES (%s,%s,2,12.50)', (order, self.part))
+        return order
+
+    def test_payment_checkout_records_pending_saved_total_and_selected_method(self):
+        self.client = self.new_client(customer=1)
+        token = self.prepare_checkout()
+        page = self.client.get('/checkout').data
+        self.assertIn(b'name="payment_method"', page)
+        self.assertNotIn(b'name="card_number"', page)
+        self.post('/checkout/place-order', checkout_token=token, payment_method='CASH', amount='0.01',
+                  transaction_reference='forged', payment_status='SUCCESS')
+        with self.client.session_transaction() as session:
+            order = session['last_order_id']
+        with database() as (_, q):
+            q.execute('SELECT * FROM payments WHERE order_id=%s', (order,))
+            rows = q.fetchall()
+        self.assertEqual(len(rows), 1)
+        record = rows[0]
+        self.assertEqual((record['payment_method'], record['payment_status'], record['amount']), ('CASH', 'PENDING', Decimal('25.00')))
+        self.assertRegex(record['transaction_reference'], r'^DEMO-[a-f0-9]{32}$')
+        self.assertIn(b'View your payment status', self.client.get('/order-success').data)
+        self.assertEqual(self.stock(), 10)
+
+    def test_payment_constraint_failure_rolls_back_entire_checkout(self):
+        order = self.place_order()
+        reference = self.scalar('SELECT transaction_reference FROM payments WHERE order_id=%s', (order,))
+        token = self.prepare_checkout()
+        before = {table: self.scalar(f'SELECT COUNT(*) FROM {table}') for table in ('customer_orders', 'order_items', 'payments')}
+        with patch('payments.uuid4') as identifier:
+            identifier.return_value.hex = reference.removeprefix('DEMO-')
+            response = self.post('/checkout/place-order', checkout_token=token)
+        self.assertTrue(response.location.endswith('/checkout'))
+        for table, count in before.items():
+            self.assertEqual(self.scalar(f'SELECT COUNT(*) FROM {table}'), count)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM checkout_requests WHERE token=%s', (token,)), 0)
+        self.assertEqual(self.stock(), 10)
+        with self.client.session_transaction() as session:
+            self.assertTrue(session['cart'])
+        self.assertTrue(self.post('/checkout/place-order', checkout_token=token).location.endswith('/order-success'))
+        self.assertEqual(self.stock(), 8)
+
+    def test_payment_invalid_checkout_method_and_excess_total_do_not_create_orders(self):
+        token = self.prepare_checkout()
+        count = self.scalar('SELECT COUNT(*) FROM customer_orders')
+        self.post('/checkout/place-order', checkout_token=token, payment_method='WIRE')
+        with database(transaction=True) as (_, q):
+            q.execute('UPDATE parts SET price=99999999.99 WHERE part_id=%s', (self.part,))
+        self.post('/checkout/place-order', checkout_token=token)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customer_orders'), count)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM checkout_requests WHERE token=%s', (token,)), 0)
+        self.assertEqual(self.stock(), 12)
+
+    def test_payment_customer_history_ownership_and_cancelled_audit(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        owner = self.new_client(customer=1)
+        other = self.new_client(customer=self.other_customer)
+        for path in ('/payments', f'/orders/{order}/payments'):
+            self.assertIn('/login', self.client.get(path).location)
+            self.assertEqual(self.new_client(employee=1).get(path).status_code, 403)
+        self.assertEqual(other.get(f'/orders/{order}/payments').status_code, 404)
+        self.assertNotIn(f'Payment #{payment}</strong>'.encode(), other.get('/payments').data)
+        page = owner.get(f'/orders/{order}/payments')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'$25.00', page.data)
+        self.assertNotIn(b'Mark success', page.data)
+        self.post(f'/orders/{order}/cancel')
+        self.assertEqual(self.payment_status(payment), 'FAILED')
+        self.assertIn(f'Payment #{payment}</strong>'.encode(), owner.get('/payments').data)
+        self.assertEqual(owner.get(f'/orders/{order}/payments').status_code, 200)
+
+    def test_payment_manager_pages_status_filter_and_form_controls(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        manager = self.new_client(employee=1)
+        self.assertIn(f'/admin/orders/{order}/payments'.encode(), manager.get(f'/admin/orders/{order}').data)
+        page = manager.get(f'/admin/orders/{order}/payments')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'name="csrf_token"', page.data)
+        self.assertIn(b'name="expected_status"', page.data)
+        self.assertIn(b'Mark success', page.data)
+        self.assertNotIn(b'Create pending attempt', page.data)
+        self.review_payment(payment, 'FAILED')
+        self.assertIn(b'Create pending attempt', manager.get(f'/admin/orders/{order}/payments').data)
+        self.assertIn(f'Payment #{payment}</strong>'.encode(), manager.get('/admin/payments?status=FAILED').data)
+        self.assertNotIn(f'Payment #{payment}</strong>'.encode(), manager.get('/admin/payments?status=SUCCESS').data)
+
+    def test_payment_success_refund_terminal_states_preserve_order_and_stock(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        self.review_payment(payment, 'REFUNDED')
+        self.assertEqual(self.payment_status(payment), 'PENDING')
+        self.review_payment(payment, 'SUCCESS')
+        self.review_payment(payment, 'FAILED')  # stale pending form
+        self.assertEqual(self.payment_status(payment), 'SUCCESS')
+        self.review_payment(payment, 'REFUNDED', 'SUCCESS')
+        self.assertEqual(self.payment_status(payment), 'REFUNDED')
+        for target in ('PENDING', 'SUCCESS', 'FAILED', 'REFUNDED'):
+            self.review_payment(payment, target, 'REFUNDED')
+        self.assertEqual(self.payment_status(payment), 'REFUNDED')
+        self.assertEqual(self.stock(), 10)
+        self.assertEqual(self.scalar('SELECT order_status FROM customer_orders WHERE order_id=%s', (order,)), 'PLACED')
+        manager = self.new_client(employee=1)
+        self.post(f'/admin/orders/{order}/payments/create', client=manager, payment_method='CASH', payment_version=payment)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (order,)), 1)
+        self.assertNotIn(b'Create pending attempt', manager.get(f'/admin/orders/{order}/payments').data)
+
+    def test_payment_retry_creation_concurrency_and_stale_form_replay(self):
+        order = self.place_order()
+        first = self.payment_id(order)
+        self.review_payment(first, 'FAILED')
+        responses = self.concurrent_posts(f'/admin/orders/{order}/payments/create',
+            [self.new_client(employee=1), self.new_client(employee=1)], payment_method='CASH', payment_version=first)
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        second = self.payment_id(order)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.payment_status(first), 'FAILED')
+        self.assertEqual(self.payment_status(second), 'PENDING')
+        self.review_payment(second, 'FAILED')
+        self.post(f'/admin/orders/{order}/payments/create', client=self.new_client(employee=1),
+                  payment_method='CASH', payment_version=first)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (order,)), 2)
+        self.assertEqual(self.stock(), 10)
+
+    def test_payment_legacy_order_can_create_one_initial_attempt_without_backfill(self):
+        order = self.legacy_payment_order()
+        manager = self.new_client(employee=1)
+        self.assertIn(b'No payment attempts recorded', manager.get(f'/admin/orders/{order}/payments').data)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (order,)), 0)
+        responses = self.concurrent_posts(f'/admin/orders/{order}/payments/create',
+            [manager, self.new_client(employee=1)], payment_method='SIMULATED_CARD', payment_version='0', amount='1.00')
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (order,)), 1)
+        self.assertEqual(self.scalar('SELECT amount FROM payments WHERE order_id=%s', (order,)), Decimal('25.00'))
+        self.assertEqual(self.stock(), 12)
+
+    def test_payment_concurrent_success_and_failure_commit_one_decision(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        barrier = Barrier(2)
+        def review(target):
+            barrier.wait(timeout=10)
+            return self.review_payment(payment, target)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(review, ('SUCCESS', 'FAILED')))
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        status = self.payment_status(payment)
+        self.assertIn(status, ('SUCCESS', 'FAILED'))
+        self.review_payment(payment, 'FAILED' if status == 'SUCCESS' else 'SUCCESS')
+        self.assertEqual(self.payment_status(payment), status)
+        self.assertEqual(self.stock(), 10)
+
+    def test_payment_legacy_duplicate_attempts_cannot_both_succeed(self):
+        order = self.place_order()
+        first = self.payment_id(order)
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO payments (order_id,payment_method,amount) VALUES (%s,'CASH',25.00)", (order,))
+            second = q.lastrowid
+        barrier = Barrier(2)
+        def review(payment):
+            barrier.wait(timeout=10)
+            return self.review_payment(payment, 'SUCCESS')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(review, (first, second)))
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM payments WHERE order_id=%s AND payment_status='SUCCESS'", (order,)), 1)
+        winner = first if self.payment_status(first) == 'SUCCESS' else second
+        loser = second if winner == first else first
+        self.review_payment(winner, 'REFUNDED', 'SUCCESS')
+        self.review_payment(loser, 'SUCCESS')
+        self.assertEqual(self.payment_status(loser), 'PENDING')
+        self.review_payment(loser, 'FAILED')
+        self.assertEqual(self.payment_status(loser), 'FAILED')
+
+    def test_payment_success_uses_historical_prices_and_rejects_mismatched_legacy_amount(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        with database(transaction=True) as (_, q):
+            q.execute('UPDATE parts SET price=99.99 WHERE part_id=%s', (self.part,))
+            q.execute('UPDATE payments SET amount=24.99 WHERE payment_id=%s', (payment,))
+        self.review_payment(payment, 'SUCCESS')
+        self.assertEqual(self.payment_status(payment), 'PENDING')
+        self.review_payment(payment, 'FAILED')
+        self.post(f'/admin/orders/{order}/payments/create', client=self.new_client(employee=1),
+                  payment_method='CASH', payment_version=payment)
+        retry = self.payment_id(order)
+        self.assertEqual(self.scalar('SELECT amount FROM payments WHERE payment_id=%s', (retry,)), Decimal('25.00'))
+        self.review_payment(retry, 'SUCCESS')
+        self.assertEqual(self.payment_status(retry), 'SUCCESS')
+
+    def test_payment_cancellation_and_success_race_are_consistent(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        barrier = Barrier(2)
+        def action(kind):
+            barrier.wait(timeout=10)
+            if kind == 'cancel':
+                return self.post(f'/orders/{order}/cancel', client=self.new_client(customer=1))
+            return self.review_payment(payment, 'SUCCESS')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(action, ('cancel', 'pay')))
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        self.assertEqual(self.scalar('SELECT order_status FROM customer_orders WHERE order_id=%s', (order,)), 'CANCELLED')
+        self.assertEqual(self.stock(), 12)
+        status = self.payment_status(payment)
+        self.assertIn(status, ('SUCCESS', 'FAILED'))
+        self.review_payment(payment, 'SUCCESS')
+        self.assertEqual(self.payment_status(payment), status)
+        self.post(f'/admin/orders/{order}/payments/create', client=self.new_client(employee=1),
+                  payment_method='CASH', payment_version=payment)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (order,)), 1)
+
+    def test_payment_admin_cancellation_fails_pending_but_preserves_success(self):
+        manager = self.new_client(employee=1)
+        for successful in (False, True):
+            order = self.place_order()
+            payment = self.payment_id(order)
+            if successful:
+                self.review_payment(payment, 'SUCCESS')
+            self.post(f'/admin/orders/{order}/status', client=manager, status='CANCELLED')
+            self.assertEqual(self.payment_status(payment), 'SUCCESS' if successful else 'FAILED')
+            if successful:
+                self.review_payment(payment, 'REFUNDED', 'SUCCESS')
+                self.assertEqual(self.payment_status(payment), 'REFUNDED')
+            self.assertEqual(self.stock(), 12)
+
+    def test_payment_authorization_csrf_unknown_records_and_post_only(self):
+        order = self.place_order()
+        payment = self.payment_id(order)
+        manager = self.new_client(employee=1)
+        for client in (self.new_client(customer=1), self.new_client(employee=self.staff)):
+            for path in ('/admin/payments', f'/admin/orders/{order}/payments'):
+                self.assertEqual(client.get(path).status_code, 403)
+            self.assertEqual(self.review_payment(payment, 'SUCCESS', client=client).status_code, 403)
+            self.assertEqual(self.post(f'/admin/orders/{order}/payments/create', client=client).status_code, 403)
+        for path in (f'/admin/payments/{payment}/status', f'/admin/orders/{order}/payments/create'):
+            self.assertEqual(manager.get(path).status_code, 405)
+            self.assertEqual(manager.post(path).status_code, 400)
+        self.assertIn('/login', self.review_payment(payment, 'SUCCESS', client=self.new_client()).location)
+        self.assertEqual(manager.get('/admin/orders/2147483647/payments').status_code, 404)
+        self.assertEqual(self.review_payment(2147483647, 'SUCCESS').status_code, 404)
+        self.assertEqual(self.payment_status(payment), 'PENDING')
 
     def test_purchasing_concurrent_creation_form_creates_one_order(self):
         manager, values = self.purchase_form()

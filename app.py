@@ -10,6 +10,7 @@ from commands import register_commands
 from orders import restore_inventory, load_order
 from returns import returns
 from purchasing import purchasing
+from payments import payments, insert_pending_payment, valid_amount, valid_method
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -298,6 +299,11 @@ def place_demo_order():
         return redirect(url_for("checkout"))
     current_customer_id = customer_id()
     store_id = app.config["STORE_ID"]
+    try:
+        payment_method = valid_method(request.form.get("payment_method", "SIMULATED_CARD"))
+    except ValueError as error:
+        flash(str(error), "warning")
+        return redirect(url_for("checkout"))
 
     connection = None
     cursor = None
@@ -359,6 +365,8 @@ def place_demo_order():
 
             order_products.append((part, quantity))
 
+        payment_total = valid_amount(sum((part["price"] * quantity for part, quantity in order_products), Decimal("0.00")))
+
         # Create the customer order
         cursor.execute("""
             INSERT INTO customer_orders
@@ -397,6 +405,8 @@ def place_demo_order():
             if cursor.rowcount != 1:
                 raise ValueError("Inventory update failed.")
 
+        # Order, saved prices, stock, and the initial payment succeed or roll back together.
+        insert_pending_payment(cursor, order_id, payment_method, payment_total)
         cursor.execute("UPDATE checkout_requests SET order_id = %s WHERE token = %s", (order_id, token))
         connection.commit()
 
@@ -567,6 +577,7 @@ app.register_blueprint(auth)
 app.register_blueprint(admin)
 app.register_blueprint(returns)
 app.register_blueprint(purchasing)
+app.register_blueprint(payments)
 register_commands(app)
 
 

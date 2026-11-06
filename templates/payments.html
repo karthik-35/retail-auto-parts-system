@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}My Payments{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">YOUR ACCOUNT</p><h1>My Payments</h1><p class="text-secondary">Payment attempts for your orders, including cancelled orders.</p></div></div>
+<div class="alert alert-info">This is a demonstration ledger. No money is collected or refunded.</div>
+<section class="card overflow-hidden">{% include 'payment_records.html' %}</section>
+{% endblock %}

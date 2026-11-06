@@ -31,6 +31,8 @@ def restore_inventory(cursor, order):
         if cursor.rowcount != 1:
             raise ValueError('Could not restore inventory.')
     cursor.execute("UPDATE deliveries SET delivery_status = 'CANCELLED' WHERE order_id = %s AND delivery_status = 'PENDING'", (order['order_id'],))
+    # Pending attempts cannot complete after cancellation. Successful records need explicit manager review.
+    cursor.execute("UPDATE payments SET payment_status = 'FAILED' WHERE order_id = %s AND payment_status = 'PENDING'", (order['order_id'],))
 
 
 def transition_order(cursor, order, target):

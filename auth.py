@@ -30,7 +30,7 @@ def customer_login_required(view):
         if session.get('employee_id'):
             abort(403)
         if not session.get('customer_id'):
-            flash('Sign in as a customer to manage returns.', 'info')
+            flash('Sign in as a customer to access this account page.', 'info')
             return redirect(url_for('auth.login'))
         return view(*args, **kwargs)
     return protected

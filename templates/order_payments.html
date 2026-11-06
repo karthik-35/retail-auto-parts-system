@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}Payments for order #{{ order.order_id }}{% endblock %}
+{% block content %}
+<a class="d-inline-block mb-4" href="{{ url_for('payments.history') }}">← My Payments</a>
+<div class="page-heading"><div><p class="eyebrow">PAYMENT HISTORY</p><h1>Order #{{ order.order_id }}</h1><a href="{{ url_for('order_details', order_id=order.order_id) }}">View purchased items</a></div></div>
+{% include 'payment_summary.html' %}
+{% endblock %}

@@ -1,0 +1,10 @@
+{% from 'macros.html' import status_badge %}
+<div class="alert alert-info">Demo records only. No money is collected or refunded, and no card information is requested or stored.</div>
+{% if order.order_status == 'CANCELLED' and successful %}<div class="alert alert-warning">This cancelled order has a successful payment record. Cancellation does not automatically mark successful payments refunded; manager review is required.</div>{% endif %}
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><section class="card p-3"><h2 class="h6">Saved order total</h2><strong>${{ '%.2f'|format(total) }}</strong><div class="mt-2">{{ status_badge(order.order_status) }}</div></section></div>
+  <div class="col-md-4"><section class="card p-3"><h2 class="h6">Successful payments</h2><strong>${{ '%.2f'|format(successful) }}</strong><span class="small text-secondary">Excludes refunded attempts</span></section></div>
+  <div class="col-md-4"><section class="card p-3"><h2 class="h6">Marked refunded</h2><strong>${{ '%.2f'|format(refunded) }}</strong><span class="small text-secondary">Demo records only</span></section></div>
+</div>
+<section class="card overflow-hidden mb-4">{% include 'payment_records.html' %}</section>
+<p class="text-secondary small">Pending attempts await manager review. Failed and refunded attempts stay in history. A return request does not change payment status.</p>
