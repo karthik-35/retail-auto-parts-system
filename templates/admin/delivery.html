@@ -1,0 +1,14 @@
+{% extends 'admin/base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}Delivery for order #{{ order.order_id }}{% endblock %}{% block heading %}Delivery for order #{{ order.order_id }}{% endblock %}
+{% block admin_content %}
+<p><a href="{{ url_for('deliveries.index') }}">All deliveries</a> · <a href="{{ url_for('admin.order_details', order_id=order.order_id) }}">Order details / status controls</a> · <a href="{{ url_for('payments.admin_order', order_id=order.order_id) }}">Payment history</a></p>
+{% include 'delivery_summary.html' %}
+{% if error %}<div class="alert alert-warning" role="alert">{{ error }} <a href="{{ url_for('deliveries.manage', order_id=order.order_id) }}">Reload delivery</a></div>{% endif %}
+{% if editable %}<form method="post" class="card p-4" style="max-width:760px">{{ csrf() }}
+<input type="hidden" name="expected_delivery_id" value="{{ fields.get('expected_delivery_id', order.delivery_id or 0) }}">
+<input type="hidden" name="expected_order_status" value="{{ fields.get('expected_order_status', order.order_status) }}">
+<input type="hidden" name="expected_tracking" value="{{ fields.get('expected_tracking', order.tracking_number or '') }}">
+<input type="hidden" name="expected_date" value="{{ fields.get('expected_date', order.expected_delivery_date or '') }}">
+<h2 class="h5">Schedule and tracking</h2><div class="row g-3"><div class="col-md-6"><label class="form-label" for="expected_delivery_date">Expected delivery date (optional)</label><input class="form-control" type="date" name="expected_delivery_date" id="expected_delivery_date" value="{{ fields.get('expected_delivery_date') or '' }}" min="{{ order.order_date.date() }}"></div><div class="col-md-6"><label class="form-label" for="tracking_number">Tracking number (optional)</label><input class="form-control" name="tracking_number" id="tracking_number" value="{{ fields.get('tracking_number') or '' }}" maxlength="100"></div></div><p class="form-text">Saving does not mark an order shipped, change inventory, or process payment. Use the order controls when shipment or delivery actually occurs.</p><div><button class="btn btn-primary" type="submit">Save delivery details</button></div></form>
+{% else %}<p class="alert alert-secondary">Final delivery records are read-only.</p>{% endif %}
+{% endblock %}

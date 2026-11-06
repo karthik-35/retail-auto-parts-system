@@ -1378,3 +1378,103 @@ class MySQLTests(unittest.TestCase):
         empty=manager.get('/admin/reports?period=day&date=1001-01-01')
         self.assertEqual(empty.status_code,200)
         self.assertIn(b'No orders were placed',empty.data)
+
+    def test_delivery_plan_fulfillment_customer_visibility_and_terminal_records(self):
+        from datetime import timedelta
+        order=self.place_order()
+        manager=self.new_client(employee=1)
+        path=f'/admin/orders/{order}/delivery'
+        expected=str(self.scalar('SELECT CURRENT_DATE')+timedelta(days=3))
+        tracking='TRACK-'+uuid4().hex
+        form=FormPage(manager.get(path)).form(path)
+        response=submit(manager,form,expected_delivery_date=expected,tracking_number=tracking)
+        self.assertEqual(response.status_code,200)
+        self.assertIn(tracking.encode(),response.data)
+        self.assertEqual(submit(manager,form,expected_delivery_date=expected,tracking_number=tracking).status_code,400)
+        self.assertEqual(self.stock(),10)
+        self.assertEqual(self.scalar('SELECT delivery_status FROM deliveries WHERE order_id=%s',(order,)),'PENDING')
+        customer=self.new_client(customer=1)
+        self.assertIn(tracking.encode(),customer.get(f'/orders/{order}/delivery').data)
+        self.assertEqual(self.new_client(customer=self.other_customer).get(f'/orders/{order}/delivery').status_code,404)
+        self.assertEqual(self.new_client(employee=self.staff).get(f'/orders/{order}/delivery').status_code,403)
+        stale=FormPage(manager.get(path)).form(path)
+        for status in ['PROCESSING','SHIPPED','DELIVERED']:
+            self.assertEqual(self.post(f'/admin/orders/{order}/status',client=manager,status=status).status_code,302)
+            self.assertEqual(self.stock(),10)
+        self.assertEqual(self.scalar('SELECT delivery_status FROM deliveries WHERE order_id=%s',(order,)),'DELIVERED')
+        self.assertIsNotNone(self.scalar('SELECT shipped_date FROM deliveries WHERE order_id=%s',(order,)))
+        self.assertIsNotNone(self.scalar('SELECT delivered_date FROM deliveries WHERE order_id=%s',(order,)))
+        self.assertEqual(str(self.scalar('SELECT expected_delivery_date FROM deliveries WHERE order_id=%s',(order,))),expected)
+        self.assertEqual(submit(manager,stale,tracking_number='CHANGED').status_code,400)
+        self.assertEqual(self.scalar('SELECT tracking_number FROM deliveries WHERE order_id=%s',(order,)),tracking)
+        self.assertNotIn(b'Save delivery details',manager.get(path).data)
+
+    def test_delivery_validation_unique_tracking_and_stale_edits_rollback(self):
+        first=self.place_order()
+        second=self.place_order()
+        manager=self.new_client(employee=1)
+        path=f'/admin/orders/{first}/delivery'
+        form=FormPage(manager.get(path)).form(path)
+        for updates in [dict(expected_delivery_date='2026-02-30'),dict(expected_delivery_date='1000-01-01'),dict(tracking_number='x'*101)]:
+            self.assertEqual(submit(manager,form,**updates).status_code,400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM deliveries WHERE order_id=%s',(first,)),0)
+        tracking='UNIQUE-'+uuid4().hex
+        self.assertEqual(submit(manager,form,tracking_number=tracking).status_code,200)
+        second_path=f'/admin/orders/{second}/delivery'
+        duplicate=FormPage(manager.get(second_path)).form(second_path)
+        self.assertEqual(submit(manager,duplicate,tracking_number=tracking).status_code,400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM deliveries WHERE order_id=%s',(second,)),0)
+        edit=FormPage(manager.get(path)).form(path)
+        self.assertEqual(submit(manager,edit,tracking_number=tracking+'A').status_code,200)
+        self.assertEqual(submit(manager,edit,tracking_number=tracking+'B').status_code,400)
+        self.assertEqual(self.scalar('SELECT tracking_number FROM deliveries WHERE order_id=%s',(first,)),tracking+'A')
+        self.assertEqual(self.stock(),8)
+
+    def test_simultaneous_delivery_creation_has_one_record(self):
+        order=self.place_order()
+        manager=self.new_client(employee=1)
+        path=f'/admin/orders/{order}/delivery'
+        data=dict(FormPage(manager.get(path)).form(path)['data'])
+        data['tracking_number']='CONCURRENT-'+uuid4().hex
+        responses=self.concurrent_posts(path,[manager,self.new_client(employee=1)],**data)
+        self.assertEqual(sorted(r.status_code for r in responses),[302,400])
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM deliveries WHERE order_id=%s',(order,)),1)
+        self.assertEqual(self.stock(),10)
+
+    def test_delivery_scheduling_cancel_race_cannot_revive_order_or_change_stock_twice(self):
+        order=self.place_order()
+        manager=self.new_client(employee=1)
+        path=f'/admin/orders/{order}/delivery'
+        data=dict(FormPage(manager.get(path)).form(path)['data'])
+        barrier=Barrier(2)
+        def schedule():
+            barrier.wait(timeout=10)
+            return self.post(path,client=manager,**data)
+        def cancel():
+            barrier.wait(timeout=10)
+            return self.post(f'/orders/{order}/cancel')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            scheduled,cancelled=pool.submit(schedule),pool.submit(cancel)
+            self.assertIn(scheduled.result().status_code,[302,400])
+            self.assertEqual(cancelled.result().status_code,302)
+        self.assertEqual(self.scalar('SELECT order_status FROM customer_orders WHERE order_id=%s',(order,)),'CANCELLED')
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM deliveries WHERE order_id=%s AND delivery_status <> 'CANCELLED'",(order,)),0)
+        self.assertEqual(self.stock(),12)
+        self.assertEqual(self.post(path,client=manager,**data).status_code,400)
+        self.assertEqual(self.stock(),12)
+
+    def test_delivery_list_includes_cancellations_and_only_latest_payment_attempt(self):
+        order=self.place_order()
+        self.post(f'/orders/{order}/cancel')
+        with database(transaction=True) as (_,q):
+            q.execute("INSERT INTO payments (order_id,payment_method,amount,payment_status) VALUES (%s,'CASH',25,'FAILED')",(order,))
+        manager=self.new_client(employee=1)
+        page=manager.get('/admin/deliveries?status=CANCELLED')
+        self.assertEqual(page.status_code,200)
+        self.assertEqual(page.text.count(f'data-order="{order}"'),1)
+        row=re.search(fr'<tr data-order="{order}">(.*?)</tr>',page.text,re.S)[1]
+        self.assertIn('Cash',row)
+        self.assertIn('Failed',row)
+        self.assertIn('Cancelled',row)
+        self.assertEqual(manager.get('/admin/deliveries?status=INVALID').status_code,400)
+        self.assertEqual(manager.get('/admin/orders/2147483647/delivery').status_code,404)

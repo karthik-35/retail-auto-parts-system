@@ -124,6 +124,16 @@ Every active employee can sign in using the Employee account type. Staff land at
 
 Reports are read-only. They do not treat order value as collected revenue, subtract returned quantities, or claim historical stock/personnel snapshots. Payment retries cannot multiply order counts or values because lines are aggregated before joins. Date ranges are inclusive at the start and exclusive at the following day/week/month boundary in the database's local time. Invalid dates/filters return feedback without running report queries. No migration is needed.
 
+## Delivery management
+
+**Admin → Deliveries** lists order dates, customers/stores, order and delivery statuses, expected/actual delivery dates, and the latest demo payment method/status. Cancelled orders remain visible, including those cancelled before a delivery was scheduled. Multiple payment attempts do not duplicate list rows; full payment history remains linked from the delivery page.
+
+Managers open an order to enter an optional expected delivery date and unique tracking number. Planning creates a `PENDING` delivery or updates its details. It locks the parent order and delivery, checks the displayed version, and rolls back on invalid dates, duplicate tracking numbers, or any database error. Concurrent scheduling/cancellation cannot revive a cancelled delivery. These edits do not change inventory or payments.
+
+Use **Order details / status controls** to advance `PLACED → PROCESSING → SHIPPED → DELIVERED`. Shipment and completion set actual dates using the database's current date, preserving the plan and tracking number. Cancelling an eligible placed order cancels its pending delivery in the same stock-restoration transaction. Cancelled and delivered records are read-only. Inconsistent legacy records (for example, a shipped order with no delivery row) are rejected for review rather than inventing historical dates.
+
+Signed-in customers use **My Orders → order details → View delivery progress** to see only their own delivery, destination, dates, and tracking. Demo users must sign in for this account page. All manager writes use CSRF-protected POSTs; existing schema constraints are reused with no migration.
+
 ## Customer returns
 
 Customer returns use the **existing `customer_returns` table**. No schema migration, account changes, dependency installation, or payment changes are required for this feature.
@@ -210,7 +220,8 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 
 Verification completed during implementation:
 
-- 127 unit tests passed; 69 real-MySQL integration tests passed (196 total).
+- 133 unit tests passed; 74 real-MySQL integration tests passed (207 total).
+- Delivery tests covered the rendered scheduling-to-fulfillment flow, own-customer access, readonly final records, invalid dates, unique tracking failures, stale edits, simultaneous creation, and scheduling/cancellation races. The passing isolated schema was `retail_auto_parts_test_49a0b72b4ecb`.
 - Report tests verified leap years and year/month/week boundaries, start/end timestamps, store scoping, cancelled-order separation, saved prices, payment join duplication, inactive personnel, and purchase activity. The passing isolated schema was `retail_auto_parts_test_230c47ab0eaf`.
 - Employee/store administration covered staff login and store scoping, password preservation, deactivation with retained purchase history, stale roles, self-demotion prevention, and concurrent store creation. The passing isolated schema was `retail_auto_parts_test_ba53c9bfafa4`.
 - Checkout created orders/items and deducted stock; price snapshots and totals were correct.

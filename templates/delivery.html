@@ -1,0 +1,3 @@
+{% extends 'base.html' %}
+{% block title %}Delivery for order #{{ order.order_id }}{% endblock %}
+{% block content %}<a href="{{ url_for('order_details', order_id=order.order_id) }}">← Order details</a><h1 class="my-4">Your delivery</h1>{% include 'delivery_summary.html' %}{% if order.order_status == 'CANCELLED' %}<div class="alert alert-secondary">This order was cancelled.</div>{% endif %}{% endblock %}
