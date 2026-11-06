@@ -20,3 +20,16 @@ document.addEventListener('submit', (event) => {
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) window.location.reload();
 });
+
+// Only selected purchase-order lines need quantities and supplier costs.
+document.querySelectorAll('[data-purchase-line]').forEach((row) => {
+  const checkbox = row.querySelector('input[type="checkbox"]');
+  const updateFields = () => {
+    row.querySelectorAll('input[type="number"]').forEach((field) => {
+      field.disabled = !checkbox.checked;
+      field.required = checkbox.checked;
+    });
+  };
+  checkbox.addEventListener('change', updateFields);
+  updateFields();
+});

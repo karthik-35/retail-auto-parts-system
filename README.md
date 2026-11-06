@@ -15,6 +15,7 @@ No Phase III assignment/rubric file was present in this repository. The implemen
 - Cancellation is a CSRF-protected POST, requires confirmation, checks ownership and `PLACED` status, locks the order, and restores every inventory line in one transaction. Repeated/concurrent attempts cannot restore stock twice. Orders and items remain in MySQL for auditing.
 - Customer sign-in and manager sign-in using existing `customers` and `employees` tables and Werkzeug password hashes. Account changes clear the previous cart/session. Manager roles are read from MySQL on every admin request.
 - Customer returns: signed-in customers can request eligible quantities from their own shipped/delivered orders, view request history, and track manager decisions.
+- Supplier purchase orders: managers select a supplier/store, order parts at agreed unit costs, track status, and receive complete deliveries with one-time inventory additions.
 - Manager dashboard: summaries, all orders including cancelled ones, order details/status updates, return approval/rejection, add/edit products, stock by store with stale-update detection, and customer/supplier directories.
 - Parameterized SQL values, short-lived database connections, server-side validation, generic database-error pages, CSRF on all POSTs, local login throttling, and secure cookie defaults.
 
@@ -112,6 +113,20 @@ Both requests and reviews lock the parent order before locking item/return rows.
 
 All changes use CSRF-protected POST forms and parameterized SQL. Returns preserve order statuses, order items, and purchased prices. They **do not issue refunds or change payment records**; this project has a payments table but no implemented refund processor.
 
+## Supplier order management
+
+Open **Admin → Supplier orders**. This feature reuses `supplier_orders` and `supplier_order_items`; no new migration or dependency is required.
+
+1. Choose **Create purchase order**, select a supplier and receiving store, then load that supplier's parts. Check the desired parts and enter quantities and agreed supplier unit costs. Costs are entered explicitly, not inferred from retail prices. A purchase order accepts 1–100 distinct parts, each with a quantity of 1–1,000,000 and a non-negative unit cost with at most two decimal places (maximum 99,999,999.99).
+2. Creating an order saves the header and all lines atomically in `PLACED` status. The signed-in manager is recorded as `placed_by_employee_id`; clients cannot choose a different employee. Store/supplier existence and every part's supplier are checked inside the transaction. Inventory does not change at creation.
+3. The list supports status filtering. Order details show the supplier, receiving store, creator, date, quantities, saved unit costs, subtotals, and total. Later catalog price/supplier edits do not rewrite the purchase-order cost or prevent receipt of already ordered parts.
+4. Choose **Receive complete delivery** only when **all** listed items have arrived. A transaction locks the order, adds each line to the recorded store in ascending part order, and changes `PLACED → RECEIVED`. Existing inventory's reorder levels are preserved; missing stock rows are created with the schema's default reorder level of 5. Repeated/concurrent receipt attempts cannot add stock twice. A failed line or status update rolls back every addition and leaves the order placed for retry.
+5. A placed order can instead transition to `CANCELLED`, without altering stock or deleting its header/items. Received and cancelled orders are terminal; a cancellation/receipt race commits only one outcome. Cancelled orders remain visible for auditing.
+
+Creation forms carry the manager's latest purchase-order ID. The transaction locks that employee and checks the ID before inserting, so double submission or replay cannot create a duplicate purchase order. Creating an order in another tab makes an older form stale; load parts again to start an intentional new order. All managers use the existing global manager permissions and can choose any existing store. Customers, anonymous users, and staff cannot access these routes. All writes require CSRF-protected POSTs; receiving and cancellation have confirmation dialogs.
+
+**Scope:** the current schema records complete-order receipt, not partial receipts, delivery tracking numbers, or receipt timestamps. No supplier notifications, supplier payment processing, or external purchasing actions are performed. Record a receipt only after verifying the whole delivery. Existing supplier orders and all other application data are preserved.
+
 ## Database design and integrity
 
 [`sql/schema.sql`](sql/schema.sql) is a schema-only snapshot from the original local database. It includes foreign keys, checks, and enum statuses, but no real data or credentials. [`sql/seed.sql`](sql/seed.sql) contains only synthetic fresh-install data. [`sql/README.md`](sql/README.md) documents the migration.
@@ -124,7 +139,7 @@ All changes use CSRF-protected POST forms and parameterized SQL. Returns preserv
 | `inventory` | Composite `(store_id, part_id)` key; non-negative stock/reorder threshold |
 | `order_items` | Composite `(order_id, part_id)` key; quantity and historical unit price |
 | `payments`, `deliveries` | Related order records; delivery status is synchronized by admin shipping/cancellation |
-| `supplier_orders`, `supplier_order_items` | Existing procurement records and purchased supplier items |
+| `supplier_orders`, `supplier_order_items` | Manager purchase-order headers and cost snapshots; complete receipts add stock to the recorded store |
 | `customer_returns` | Customer return requests reference a purchased order/part pair; manager decisions control restocking |
 | `checkout_requests` | **Only added table**: unique checkout token, customer, and optional committed order |
 
@@ -134,7 +149,7 @@ Checkout records its token and all order/item/inventory writes in one transactio
 
 Customer order details remain accessible to their owner for a known cancelled order URL, with a cancelled notice; the customer history never lists it. Admin history intentionally includes cancelled records. Product prices on existing orders are read from `order_items.unit_price_at_order`, even after the catalog price changes.
 
-The checkout is a course demonstration and **collects no payment**. Payment/refund processing, procurement workflows, email delivery, self-service registration/password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
+The checkout is a course demonstration and **collects no payment**. Payment/refund processing, supplier payment/notification processing, partial supplier receipts, email delivery, self-service registration/password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
 
 ## Tests
 
@@ -154,7 +169,7 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 
 Verification completed during implementation:
 
-- 62 unit tests passed; 28 real-MySQL integration tests passed (90 total).
+- 84 unit tests passed; 40 real-MySQL integration tests passed (124 total).
 - Checkout created orders/items and deducted stock; price snapshots and totals were correct.
 - Two simultaneous checkout POSTs created one order and deducted stock once; competing customers could not oversell the last units.
 - Two simultaneous cancellations, including a customer/admin race, restored stock once.
@@ -165,12 +180,15 @@ Verification completed during implementation:
 - Returns covered login/ownership, shipped/delivered eligibility, invalid/excess quantities, per-item pending limits, stale-form replay, partial returns, and legacy approved/completed quantities.
 - Concurrent duplicate return requests created one pending row; concurrent approvals restored stock once; approval/rejection races committed one decision.
 - Return approval used the original store, preserved payments, and rolled back on missing inventory or database errors.
+- Supplier orders covered validation, supplier membership, authenticated creator attribution, saved costs, list/detail pages, duplicate creation protection, authorization, and CSRF.
+- Concurrent receipt, receipt/cancellation races, and two separate deliveries of the same part passed for existing and newly created inventory rows.
+- A failing later purchase-order line rolled back earlier stock additions and status changes; correcting the synthetic problem allowed a successful one-time retry.
 - Customer HTTP pages were read against the development database; its five pre-existing cancelled orders were excluded.
-- For the returns milestone, fingerprints of all rows in the 14 existing development tables matched before and after testing, including credentials, payments, and the existing return request.
+- For the returns and supplier-order milestones, fingerprints of all rows in the 14 existing development tables matched before and after testing, including credentials, payments, and the existing return request.
 - The stale project server was restarted on port 5001 and the final routes, static assets, and CSRF form markup were checked over HTTP.
 - Browser automation was unavailable, so desktop/mobile visual inspection and native confirmation-dialog interaction still need a manual pass.
 
-The test runs created `retail_auto_parts_test_c269da1c8031` and `retail_auto_parts_test_d7f289d78a23`. The returns milestone also created `retail_auto_parts_test_55bee58da8a8`. These schemas contain only synthetic test data and are intentionally retained for inspection.
+The test runs created `retail_auto_parts_test_c269da1c8031` and `retail_auto_parts_test_d7f289d78a23`. The returns milestone also created `retail_auto_parts_test_55bee58da8a8`; supplier-order tests used `retail_auto_parts_test_cd4531a24137`. These schemas contain only synthetic test data and are intentionally retained for inspection.
 
 ## Demonstration and screenshots
 
@@ -182,7 +200,8 @@ Use synthetic data or the isolated test schema for order creation/cancellation s
 4. My Orders: cancel a newly created **test** order, refresh, and show that it stays hidden. Use Workbench/admin to show its retained `CANCELLED` record and restored stock.
 5. Admin: show summaries, all-order audit view, product editing, and store inventory.
 6. Returns: sign in as a synthetic customer, request a partial return from a shipped order, then approve it as a manager. Show the status, one-time stock restoration, and rejection of a repeat approval.
-7. Check a narrow mobile viewport, keyboard navigation, field labels, validation, and cancellation confirmation. Bootstrap 5.3.3 is vendored locally with its MIT license under `static/vendor/`, so the demo styles work offline.
+7. Supplier orders: create a synthetic purchase order, show its stored costs, receive the complete delivery, verify inventory at the chosen store, and confirm a repeat receipt leaves stock unchanged.
+8. Check a narrow mobile viewport, keyboard navigation, field labels, validation, and cancellation confirmation. Bootstrap 5.3.3 is vendored locally with its MIT license under `static/vendor/`, so the demo styles work offline.
 
 ## Project layout
 
@@ -192,6 +211,7 @@ admin.py               Manager-only dashboard and maintenance routes
 auth.py                Login/logout, customer context, role checks
 orders.py              Shared order reads, stock restoration, status transitions
 returns.py             Customer return requests, history, and transactional review
+purchasing.py          Manager purchase-order creation, tracking, receiving, cancellation
 db.py                  MySQL connections and transaction context manager
 commands.py            Safe initialization, migration, local account commands
 templates/             Shared layout, storefront, account, and admin pages

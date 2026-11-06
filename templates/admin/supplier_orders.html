@@ -1,0 +1,24 @@
+{% extends 'admin/base.html' %}
+{% from 'macros.html' import status_badge %}
+{% block title %}Supplier orders{% endblock %}
+{% block heading %}Supplier purchase orders{% endblock %}
+{% block admin_content %}
+<div class="d-flex justify-content-between align-items-end gap-3 flex-wrap mb-4">
+  <form method="get" class="d-flex gap-2 align-items-end">
+    <div><label for="po-status" class="form-label">Order status</label>
+      <select id="po-status" name="status" class="form-select"><option value="">All statuses</option>{% for option in statuses %}<option value="{{ option }}" {% if status == option %}selected{% endif %}>{{ option|capitalize }}</option>{% endfor %}</select>
+    </div><button class="btn btn-primary" type="submit">Filter</button>
+  </form>
+  <a class="btn btn-primary" href="{{ url_for('purchasing.create') }}">Create purchase order</a>
+</div>
+<p class="text-secondary">Track purchases by supplier and receiving store. Open a placed order to receive its complete delivery or cancel it.</p>
+<div class="card overflow-hidden"><div class="table-responsive">
+  <table class="table align-middle mb-0">
+    <caption class="visually-hidden">Supplier purchase orders, costs, stores, and statuses</caption>
+    <thead><tr><th scope="col">Order</th><th scope="col">Supplier</th><th scope="col">Receiving store</th><th scope="col">Placed</th><th scope="col">Status</th><th scope="col" class="text-end">Total cost</th></tr></thead>
+    <tbody>{% for order in orders %}
+      <tr><td><a href="{{ url_for('purchasing.details', order_id=order.supplier_order_id) }}">PO #{{ order.supplier_order_id }} →</a></td><td>{{ order.supplier_name }}</td><td>{{ order.store_name }}</td><td>{{ order.order_date }}</td><td>{{ status_badge(order.order_status) }}</td><td class="text-end">${{ '%.2f'|format(order.total) }}</td></tr>
+    {% else %}<tr><td colspan="6" class="text-center py-5">No purchase orders match this filter.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+{% endblock %}

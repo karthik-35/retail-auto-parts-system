@@ -506,3 +506,205 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.stock(), 2147483647)
         self.assertEqual(self.scalar('SELECT return_status FROM customer_returns WHERE return_id=%s', (record,)), 'REQUESTED')
+
+    def purchase_form(self, lines=None, supplier=1, store=1, manager=None):
+        manager = manager or self.new_client(employee=1)
+        response = manager.get(f'/admin/supplier-orders/new?supplier_id={supplier}&store_id={store}')
+        self.assertEqual(response.status_code, 200)
+        version = re.search(rb'name="creation_version" value="(\d+)"', response.data)
+        self.assertIsNotNone(version)
+        values = {'supplier_id': supplier, 'store_id': store, 'creation_version': version.group(1).decode(), 'part_id': []}
+        for part, quantity, cost in (lines or [(self.part, 4, '7.25')]):
+            values['part_id'].append(str(part))
+            values[f'quantity_{part}'] = str(quantity)
+            values[f'unit_cost_{part}'] = str(cost)
+        return manager, values
+
+    def purchase_order(self, lines=None, supplier=1, store=1, manager=None):
+        manager, values = self.purchase_form(lines, supplier, store, manager)
+        response = self.post('/admin/supplier-orders/new', client=manager, **values)
+        self.assertEqual(response.status_code, 302)
+        return int(response.location.rsplit('/', 1)[-1])
+
+    def receive_purchase(self, order, manager=None):
+        return self.post(f'/admin/supplier-orders/{order}/receive', client=manager or self.new_client(employee=1))
+
+    def purchase_status(self, order):
+        return self.scalar('SELECT order_status FROM supplier_orders WHERE supplier_order_id=%s', (order,))
+
+    def test_purchasing_creation_details_receipt_and_replay(self):
+        manager, values = self.purchase_form()
+        values['placed_by_employee_id'] = self.staff
+        response = self.post('/admin/supplier-orders/new', client=manager, **values)
+        self.assertEqual(response.status_code, 302)
+        order = int(response.location.rsplit('/', 1)[-1])
+        self.assertEqual(self.purchase_status(order), 'PLACED')
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT placed_by_employee_id FROM supplier_orders WHERE supplier_order_id=%s', (order,)), 1)
+        self.assertEqual(self.scalar('SELECT unit_cost FROM supplier_order_items WHERE supplier_order_id=%s', (order,)), Decimal('7.25'))
+        details = manager.get(response.location)
+        self.assertIn(b'$29.00', details.data)
+        self.assertIn(b'Receive complete delivery', details.data)
+        self.assertIn(b'name="csrf_token"', details.data)
+        self.assertIn(f'PO #{order}'.encode(), manager.get('/admin/supplier-orders?status=PLACED').data)
+        self.assertEqual(self.receive_purchase(order, manager).status_code, 302)
+        self.assertEqual(self.stock(), 16)
+        self.assertEqual(self.purchase_status(order), 'RECEIVED')
+        self.assertNotIn(b'Receive complete delivery', manager.get(response.location).data)
+        self.assertIn(f'PO #{order}'.encode(), manager.get('/admin/supplier-orders?status=RECEIVED').data)
+        self.receive_purchase(order, manager)
+        self.assertEqual(self.stock(), 16)
+        before = self.scalar('SELECT COUNT(*) FROM supplier_orders')
+        self.assertEqual(self.post('/admin/supplier-orders/new', client=manager, **values).status_code, 400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
+
+    def test_purchasing_concurrent_creation_form_creates_one_order(self):
+        manager, values = self.purchase_form()
+        before = self.scalar('SELECT COUNT(*) FROM supplier_orders')
+        responses = self.concurrent_posts('/admin/supplier-orders/new', [self.clone(manager), self.clone(manager)], **values)
+        self.assertEqual(sorted(r.status_code for r in responses), [302, 400])
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before + 1)
+        self.assertEqual(self.stock(), 12)
+
+    def test_purchasing_concurrent_receipts_add_inventory_once(self):
+        order = self.purchase_order()
+        responses = self.concurrent_posts(f'/admin/supplier-orders/{order}/receive',
+                                          [self.new_client(employee=1), self.new_client(employee=1)])
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        self.assertEqual(self.purchase_status(order), 'RECEIVED')
+        self.assertEqual(self.stock(), 16)
+        self.assertEqual(self.scalar('SELECT reorder_level FROM inventory WHERE store_id=1 AND part_id=%s', (self.part,)), 2)
+
+    def test_purchasing_receipt_and_cancel_race_have_one_final_result(self):
+        order = self.purchase_order()
+        barrier = Barrier(2)
+        def update(action):
+            manager = self.new_client(employee=1)
+            barrier.wait(timeout=10)
+            return self.post(f'/admin/supplier-orders/{order}/{action}', client=manager)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(update, ['receive', 'cancel']))
+        self.assertTrue(all(r.status_code == 302 for r in responses))
+        status = self.purchase_status(order)
+        self.assertIn(status, ('RECEIVED', 'CANCELLED'))
+        self.assertEqual(self.stock(), 16 if status == 'RECEIVED' else 12)
+
+    def test_purchasing_different_orders_receive_same_part_without_lost_stock(self):
+        for initial in (12, None):
+            self.part = self.new_part(stock=initial)
+            first = self.purchase_order()
+            second = self.purchase_order(lines=[(self.part, 5, '6.00')])
+            barrier = Barrier(2)
+            def receive(order):
+                manager = self.new_client(employee=1)
+                barrier.wait(timeout=10)
+                return self.receive_purchase(order, manager)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(receive, [first, second]))
+            self.assertTrue(all(r.status_code == 302 for r in responses))
+            self.assertEqual(self.stock(), (initial or 0) + 9)
+            self.assertEqual(self.purchase_status(first), 'RECEIVED')
+            self.assertEqual(self.purchase_status(second), 'RECEIVED')
+
+    def test_purchasing_correct_store_and_new_inventory_default(self):
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO stores (store_name,street_address,city,state_code) VALUES ('Purchase Test Store','1 Synthetic Street','Chicago','IL')")
+            store = q.lastrowid
+        order = self.purchase_order(store=store)
+        self.receive_purchase(order)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT quantity_on_hand FROM inventory WHERE store_id=%s AND part_id=%s', (store, self.part)), 4)
+        self.assertEqual(self.scalar('SELECT reorder_level FROM inventory WHERE store_id=%s AND part_id=%s', (store, self.part)), 5)
+        self.assertEqual(self.scalar('SELECT store_id FROM supplier_orders WHERE supplier_order_id=%s', (order,)), store)
+
+    def test_purchasing_multi_line_error_rolls_back_all_stock_and_allows_retry(self):
+        first = self.new_part(stock=None)
+        second = self.new_part(stock=2147483647)
+        order = self.purchase_order(lines=[(first, 3, '5.25'), (second, 1, '10')])
+        self.assertEqual(self.receive_purchase(order).status_code, 503)
+        self.assertEqual(self.purchase_status(order), 'PLACED')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM inventory WHERE store_id=1 AND part_id=%s', (first,)), 0)
+        self.assertEqual(self.stock(second), 2147483647)
+        with database(transaction=True) as (_, q):
+            q.execute('UPDATE inventory SET quantity_on_hand=0 WHERE store_id=1 AND part_id=%s', (second,))
+        self.receive_purchase(order)
+        self.assertEqual(self.stock(first), 3)
+        self.assertEqual(self.stock(second), 1)
+        self.assertEqual(self.purchase_status(order), 'RECEIVED')
+        self.receive_purchase(order)
+        self.assertEqual(self.stock(first), 3)
+        self.assertEqual(self.stock(second), 1)
+
+    def test_purchasing_wrong_supplier_and_unknown_store_leave_no_order(self):
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO suppliers (supplier_name) VALUES ('Different Test Supplier')")
+            supplier = q.lastrowid
+            q.execute("INSERT INTO parts (supplier_id,part_number,part_name,part_condition,price) VALUES (%s,%s,'Foreign Supplier Part','NEW',9.50)", (supplier, 'OTHER-'+uuid4().hex))
+            foreign_part = q.lastrowid
+        before = self.scalar('SELECT COUNT(*) FROM supplier_orders')
+        manager, values = self.purchase_form(lines=[(self.part, 3, '5.00'), (foreign_part, 1, '6.00')])
+        self.assertEqual(self.post('/admin/supplier-orders/new', client=manager, **values).status_code, 400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
+        manager, values = self.purchase_form()
+        values['store_id'] = 2147483647
+        self.assertEqual(self.post('/admin/supplier-orders/new', client=manager, **values).status_code, 400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
+        values['supplier_id'] = 2147483647
+        self.assertEqual(self.post('/admin/supplier-orders/new', client=manager, **values).status_code, 400)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
+
+    def test_purchasing_cost_snapshot_survives_product_price_and_supplier_changes(self):
+        order = self.purchase_order()
+        with database(transaction=True) as (_, q):
+            q.execute("INSERT INTO suppliers (supplier_name) VALUES ('New Product Supplier')")
+            supplier = q.lastrowid
+            q.execute('UPDATE parts SET price=99.95, supplier_id=%s WHERE part_id=%s', (supplier, self.part))
+        manager = self.new_client(employee=1)
+        self.assertIn(b'$29.00', manager.get(f'/admin/supplier-orders/{order}').data)
+        self.receive_purchase(order, manager)
+        self.assertEqual(self.stock(), 16)
+        self.assertEqual(self.scalar('SELECT unit_cost FROM supplier_order_items WHERE supplier_order_id=%s', (order,)), Decimal('7.25'))
+
+    def test_purchasing_cancel_keeps_audit_rows_and_prevents_receiving(self):
+        order = self.purchase_order()
+        manager = self.new_client(employee=1)
+        self.post(f'/admin/supplier-orders/{order}/cancel', client=manager)
+        self.assertEqual(self.purchase_status(order), 'CANCELLED')
+        self.receive_purchase(order, manager)
+        self.post(f'/admin/supplier-orders/{order}/cancel', client=manager)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_order_items WHERE supplier_order_id=%s', (order,)), 1)
+        self.assertIn(f'PO #{order}'.encode(), manager.get('/admin/supplier-orders?status=CANCELLED').data)
+
+    def test_purchasing_authorization_csrf_and_post_only_actions(self):
+        order = self.purchase_order()
+        for client in (self.new_client(customer=1), self.new_client(employee=self.staff)):
+            self.assertEqual(client.get('/admin/supplier-orders').status_code, 403)
+            self.assertEqual(self.receive_purchase(order, client).status_code, 403)
+        demo = self.new_client()
+        self.assertIn('/login', demo.get('/admin/supplier-orders').location)
+        self.assertIn('/login', self.receive_purchase(order, demo).location)
+        manager = self.new_client(employee=1)
+        self.assertEqual(manager.post(f'/admin/supplier-orders/{order}/receive').status_code, 400)
+        self.assertEqual(manager.get(f'/admin/supplier-orders/{order}/receive').status_code, 405)
+        self.assertEqual(manager.get(f'/admin/supplier-orders/{order}/cancel').status_code, 405)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.purchase_status(order), 'PLACED')
+
+    def test_purchasing_missing_order_empty_legacy_order_and_invalid_form(self):
+        manager = self.new_client(employee=1)
+        self.assertEqual(manager.get('/admin/supplier-orders/2147483647').status_code, 404)
+        self.assertEqual(self.receive_purchase(2147483647, manager).status_code, 404)
+        with database(transaction=True) as (_, q):
+            q.execute('INSERT INTO supplier_orders (supplier_id,store_id) VALUES (1,1)')
+            empty = q.lastrowid
+        self.receive_purchase(empty, manager)
+        self.assertEqual(self.purchase_status(empty), 'PLACED')
+        self.assertNotIn(b'Receive complete delivery', manager.get(f'/admin/supplier-orders/{empty}').data)
+        before = self.scalar('SELECT COUNT(*) FROM supplier_orders')
+        manager, values = self.purchase_form(manager=manager)
+        values[f'unit_cost_{self.part}'] = 'NaN'
+        response = self.post('/admin/supplier-orders/new', client=manager, **values)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b'supplier unit cost', response.data)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
