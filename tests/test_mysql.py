@@ -1325,3 +1325,56 @@ class MySQLTests(unittest.TestCase):
         self.assertIn(b'Isolated staff store',page.data)
         self.assertNotIn(b'Integration Test Part',page.data)
         self.assertEqual(staff.get('/admin/employees').status_code,403)
+
+    def test_reports_date_boundaries_store_scope_saved_prices_and_no_join_fanout(self):
+        manager=self.new_client(employee=1)
+        with database(transaction=True) as (_,q):
+            q.execute("INSERT INTO stores (store_name,street_address,city,state_code) VALUES ('Report Store','1 Report Way','Austin','TX')")
+            store=q.lastrowid
+            q.execute('INSERT INTO inventory (store_id,part_id,quantity_on_hand,reorder_level) VALUES (%s,%s,3,5)',(store,self.part))
+            for placed,quantity,status in [('2024-02-01 00:00:00',1,'PLACED'),('2024-02-29 00:00:00',2,'PLACED'),
+                                           ('2024-02-29 23:59:59',3,'PLACED'),('2024-03-01 00:00:00',7,'PLACED'),
+                                           ('2024-01-31 23:59:59',8,'PLACED'),('2024-02-29 12:00:00',4,'CANCELLED')]:
+                q.execute('INSERT INTO customer_orders (customer_id,store_id,order_date,order_status,shipping_address) VALUES (1,%s,%s,%s,%s)',(store,placed,status,'1 Report Way'))
+                order=q.lastrowid
+                q.execute('INSERT INTO order_items VALUES (%s,%s,%s,12.50)',(order,self.part,quantity))
+                # Legacy multiple attempts must not multiply any report count/value.
+                for _ in range(2):
+                    q.execute("INSERT INTO payments (order_id,payment_method,amount,payment_status) VALUES (%s,'CASH',12.50,'FAILED')",(order,))
+            q.execute('UPDATE parts SET price=99 WHERE part_id=%s',(self.part,))
+            q.execute("INSERT INTO customer_orders (customer_id,store_id,order_date,shipping_address) VALUES (1,1,'2024-02-29 10:00:00','Other store')")
+            q.execute('INSERT INTO order_items VALUES (%s,%s,9,12.50)',(q.lastrowid,self.part))
+        for period,units,value in [('day',5,'62.50'),('month',6,'75.00')]:
+            page=manager.get(f'/admin/reports?period={period}&date=2024-02-29&store_id={store}')
+            self.assertEqual(page.status_code,200)
+            match=re.search(fr'<tr data-part="{self.part}" data-store="{store}">(.*?)</tr>',page.text,re.S)
+            self.assertIsNotNone(match)
+            self.assertIn(f'data-units>{units}</td>',match[1])
+            self.assertIn(f'data-value>${value}</td>',match[1])
+            self.assertIn('Reorder',match[1])
+            self.assertNotIn('data-store="1"',page.text)
+            cancelled=re.search(r'<tr data-order-status="CANCELLED">(.*?)</tr>',page.text,re.S)[1]
+            self.assertIn('data-count>1</td>',cancelled)
+            self.assertIn('data-value>$50.00</td>',cancelled)
+        self.assertEqual(self.scalar('SELECT quantity_on_hand FROM inventory WHERE store_id=%s AND part_id=%s',(store,self.part)),3)
+        self.assertEqual(manager.get('/admin/reports?store_id=2147483647').status_code,404)
+        self.assertEqual(manager.get('/admin/reports?store_id=abc').status_code,400)
+
+    def test_employee_report_preserves_inactive_roster_and_period_purchase_activity(self):
+        username=self.create_workflow_account('manager')
+        employee=self.scalar('SELECT employee_id FROM employees WHERE username=%s',(username,))
+        with database(transaction=True) as (_,q):
+            q.execute("UPDATE employees SET employee_role='Inactive' WHERE employee_id=%s",(employee,))
+            for placed,status in [('2024-02-29 12:00:00','PLACED'),('2024-02-29 12:00:00','RECEIVED'),
+                                 ('2024-02-29 12:00:00','CANCELLED'),('2024-03-01 00:00:00','PLACED')]:
+                q.execute('INSERT INTO supplier_orders (supplier_id,store_id,placed_by_employee_id,order_date,order_status) VALUES (1,2,%s,%s,%s)',(employee,placed,status))
+        manager=self.new_client(employee=1)
+        page=manager.get('/admin/reports?period=month&date=2024-02-29&store_id=1')
+        self.assertEqual(page.status_code,200)
+        row=re.search(fr'<tr data-employee="{employee}">(.*?)</tr>',page.text,re.S)[1]
+        self.assertIn('Inactive',row)
+        self.assertIn('data-orders>3</td><td>1</td><td>1</td>',row)
+        self.assertNotIn('password_hash',page.text)
+        empty=manager.get('/admin/reports?period=day&date=1001-01-01')
+        self.assertEqual(empty.status_code,200)
+        self.assertIn(b'No orders were placed',empty.data)

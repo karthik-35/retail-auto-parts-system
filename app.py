@@ -13,6 +13,7 @@ from purchasing import purchasing
 from payments import payments, insert_pending_payment, valid_amount, valid_method
 from customers import customers, current_store_id
 from management import management
+from reporting import reporting
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -603,6 +604,7 @@ app.register_blueprint(purchasing)
 app.register_blueprint(payments)
 app.register_blueprint(customers)
 app.register_blueprint(management)
+app.register_blueprint(reporting)
 register_commands(app)
 
 

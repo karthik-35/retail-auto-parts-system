@@ -7,6 +7,7 @@
   <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'payments' else 'btn-outline-secondary' }}" href="{{ url_for('payments.admin_history') }}">Payments</a>
   <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('management.employees') }}">Employees</a>
   <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('management.stores') }}">Stores</a>
+  <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'reporting' else 'btn-outline-secondary' }}" href="{{ url_for('reporting.index') }}">Reports</a>
 </nav>
 {% block admin_content %}{% endblock %}
 {% endblock %}

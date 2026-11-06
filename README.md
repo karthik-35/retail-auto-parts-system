@@ -118,6 +118,12 @@ Every active employee can sign in using the Employee account type. Staff land at
 
 **Admin → Stores** adds locations and updates store contact details without changing IDs or deleting history. New stores automatically appear in customer store selection, inventory management, and supplier purchasing. Creation rejects concurrent/replayed forms. Use Inventory or receive a supplier order to stock a new location. Fresh installations seed two synthetic stores; existing databases are never reseeded. These features use existing columns and need no migration.
 
+## Parts and employee reports
+
+**Admin → Reports** generates daily, Monday–Sunday weekly, and calendar-month reports for a selected date and store (or all stores). Customer order counts and historical order values are grouped by current status, including cancellations as a separate audit row. Parts show current stock/reorder thresholds plus units and purchased-price values ordered in the selected period, excluding cancelled orders. Employee rows show current store/role and purchase-order activity by placement date; inactive employees remain visible. Employees' purchase counts include all receiving stores, while the store filter selects their current assignment.
+
+Reports are read-only. They do not treat order value as collected revenue, subtract returned quantities, or claim historical stock/personnel snapshots. Payment retries cannot multiply order counts or values because lines are aggregated before joins. Date ranges are inclusive at the start and exclusive at the following day/week/month boundary in the database's local time. Invalid dates/filters return feedback without running report queries. No migration is needed.
+
 ## Customer returns
 
 Customer returns use the **existing `customer_returns` table**. No schema migration, account changes, dependency installation, or payment changes are required for this feature.
@@ -204,7 +210,8 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 
 Verification completed during implementation:
 
-- 123 unit tests passed; 67 real-MySQL integration tests passed (190 total).
+- 127 unit tests passed; 69 real-MySQL integration tests passed (196 total).
+- Report tests verified leap years and year/month/week boundaries, start/end timestamps, store scoping, cancelled-order separation, saved prices, payment join duplication, inactive personnel, and purchase activity. The passing isolated schema was `retail_auto_parts_test_230c47ab0eaf`.
 - Employee/store administration covered staff login and store scoping, password preservation, deactivation with retained purchase history, stale roles, self-demotion prevention, and concurrent store creation. The passing isolated schema was `retail_auto_parts_test_ba53c9bfafa4`.
 - Checkout created orders/items and deducted stock; price snapshots and totals were correct.
 - Two simultaneous checkout POSTs created one order and deducted stock once; competing customers could not oversell the last units.
