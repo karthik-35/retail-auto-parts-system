@@ -3,3 +3,6 @@ body{background:#f5f7fa;color:var(--ink);font-family:system-ui,-apple-system,Bli
 .status-requested{background:#fff0d5;color:#7e5515}.status-approved,.status-completed{background:#ddf1e7;color:#256847}.status-rejected{background:#f6e4e5;color:#993c46}
 .status-received{background:#ddf1e7;color:#256847}
 .status-pending{background:#fff0d5;color:#7e5515}.status-success{background:#ddf1e7;color:#256847}.status-failed{background:#f6e4e5;color:#993c46}.status-refunded{background:#e8e9fb;color:#534c92}
+/* Keep long catalog names, part numbers, and totals inside narrow cards. */
+.product-card h2,.product-card p,.page-heading h1,.metric-value{overflow-wrap:anywhere;min-width:0}
+.product-band{gap:.5rem}.product-band .part-label{min-width:0}.condition-label{flex-shrink:0}

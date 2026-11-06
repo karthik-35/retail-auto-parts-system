@@ -14,6 +14,7 @@ os.environ.setdefault('FLASK_SECRET_KEY', 'isolated-test-secret')
 from app import app
 from auth import _attempts
 from db import database
+from html_forms import FormPage, submit
 
 
 @unittest.skipUnless(os.getenv('RUN_MYSQL_TESTS') == '1', 'Run scripts/run_mysql_tests.py for isolated MySQL tests')
@@ -968,3 +969,220 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn(b'supplier unit cost', response.data)
         self.assertEqual(self.scalar('SELECT COUNT(*) FROM supplier_orders'), before)
+
+    def create_workflow_account(self, kind):
+        username = 'workflow-' + uuid4().hex[:16]
+        result = app.test_cli_runner().invoke(args=['create-account', '--account', kind, '--username', username,
+            '--name', 'Synthetic Workflow Account', '--email', username + '@example.invalid', '--store-id', '1'],
+            input=self.password + '\n' + self.password + '\n')
+        self.assertEqual(result.exit_code, 0)
+        self.assertIn('Account created.', result.output)
+        self.assertNotIn(self.password, result.output)
+        return username
+
+    def sign_in_through_form(self, username, account='customer'):
+        client = app.test_client()
+        login = FormPage(client.get('/login')).form('/login')
+        response = submit(client, login, username=username, password=self.password, account=account)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request.path, '/admin/' if account == 'employee' else '/catalog')
+        return client
+
+    def test_end_to_end_accounts_shopping_fulfillment_returns_payments_and_cancellation(self):
+        app.config['DEMO_MODE'] = False
+        customer_name = self.create_workflow_account('customer')
+        manager_name = self.create_workflow_account('manager')
+        customer = self.sign_in_through_form(customer_name)
+        manager = self.sign_in_through_form(manager_name, 'employee')
+        customer_id = self.scalar('SELECT customer_id FROM customers WHERE username=%s', (customer_name,))
+        self.assertNotEqual(customer_id, 1)
+        for path in ('/admin/', '/admin/orders', '/admin/products', '/admin/inventory', '/admin/contacts',
+                     '/admin/supplier-orders', '/admin/returns', '/admin/payments'):
+            page = manager.get(path)
+            self.assertEqual(page.status_code, 200, path)
+            for form in FormPage(page).forms:
+                if form.get('method', '').lower() == 'post':
+                    self.assertTrue(form['data'].get('csrf_token'), path)
+
+        # Existing stock input fields live outside their form and use HTML's form attribute.
+        stock_form = FormPage(manager.get('/admin/inventory')).form(part_id=self.part, store_id=1)
+        self.assertEqual(stock_form['data']['quantity_on_hand'], '12')
+        self.assertEqual(submit(manager, stock_form, quantity_on_hand=14).status_code, 200)
+        self.assertEqual(self.stock(), 14)
+        submit(manager, stock_form, quantity_on_hand=500)  # old count must not overwrite the new stock
+        self.assertEqual(self.stock(), 14)
+
+        # Select the GET supplier form by its method, independent of navigation/logout forms.
+        choose = next(form for form in FormPage(manager.get('/admin/supplier-orders/new')).forms
+                      if form.get('method') == 'get')
+        parts_page = submit(manager, choose, supplier_id=1, store_id=1)
+        purchase = FormPage(parts_page).form('/admin/supplier-orders/new', method='post', supplier_id=1)
+        delivery_page = submit(manager, purchase, part_id=[str(self.part)],
+                               **{f'quantity_{self.part}': '4', f'unit_cost_{self.part}': '7.25'})
+        self.assertEqual(delivery_page.status_code, 200)
+        po_id = int(delivery_page.request.path.rsplit('/', 1)[-1])
+        receipt = FormPage(delivery_page).form(f'/admin/supplier-orders/{po_id}/receive')
+        self.assertIn('data-confirm', receipt)
+        self.assertEqual(submit(manager, receipt).status_code, 200)
+        self.assertEqual(self.stock(), 18)
+        submit(manager, receipt)
+        self.assertEqual(self.stock(), 18)
+
+        number = self.scalar('SELECT part_number FROM parts WHERE part_id=%s', (self.part,))
+        catalog = FormPage(customer.get('/catalog')).form('/catalog')
+        search = submit(customer, catalog, search=number, in_stock='1', sort='price_asc')
+        add = FormPage(search).form(f'/cart/add/{self.part}')
+        cart = submit(customer, add)
+        for _ in range(2):
+            cart = submit(customer, FormPage(cart).form(f'/cart/update/{self.part}/increase'))
+        cart = submit(customer, FormPage(cart).form(f'/cart/update/{self.part}/decrease'))
+        cart = submit(customer, FormPage(cart).form(f'/cart/remove/{self.part}'))
+        self.assertIn(b'Your cart is empty', cart.data)
+        cart = submit(customer, add)
+        for _ in range(2):
+            cart = submit(customer, FormPage(cart).form(f'/cart/update/{self.part}/increase'))
+        address = FormPage(customer.get('/checkout')).form('/checkout')
+        review = submit(customer, address, shipping_address='456 Synthetic Road, Chicago, IL 60601')
+        place = FormPage(review).form('/checkout/place-order')
+        confirmation = submit(customer, place, payment_method='CASH')
+        self.assertEqual(confirmation.status_code, 200)
+        self.assertIn(b'$37.50', confirmation.data)
+        order = self.scalar('SELECT MAX(order_id) FROM customer_orders WHERE customer_id=%s', (customer_id,))
+        self.assertEqual(self.stock(), 15)
+        submit(customer, place, payment_method='CASH')
+        self.assertEqual(self.stock(), 15)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customer_orders WHERE customer_id=%s', (customer_id,)), 1)
+        self.assertIn(f'/orders/{order}', FormPage(customer.get('/orders')).links)
+        self.assertIn(f'/orders/{order}/payments', FormPage(customer.get(f'/orders/{order}')).links)
+
+        other = self.sign_in_through_form(self.create_workflow_account('customer'))
+        for suffix in ('', '/returns', '/payments'):
+            self.assertEqual(other.get(f'/orders/{order}{suffix}').status_code, 404)
+        self.assertEqual(other.get('/admin/').status_code, 403)
+        for status in ('PROCESSING', 'SHIPPED', 'DELIVERED'):
+            form = FormPage(manager.get(f'/admin/orders/{order}')).form(f'/admin/orders/{order}/status')
+            self.assertEqual(submit(manager, form, status=status).status_code, 200)
+        self.assertEqual(self.scalar('SELECT delivery_status FROM deliveries WHERE order_id=%s', (order,)), 'DELIVERED')
+        self.assertNotIn(f'/orders/{order}/cancel', [f['action'] for f in FormPage(customer.get(f'/orders/{order}')).forms])
+
+        request_form = FormPage(customer.get(f'/orders/{order}/returns')).form(f'/orders/{order}/items/{self.part}/returns')
+        self.assertEqual(submit(customer, request_form, quantity=1, reason='Synthetic fitment check').status_code, 200)
+        submit(customer, request_form, quantity=1, reason='Duplicate submission')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customer_returns WHERE order_id=%s', (order,)), 1)
+        return_id = self.scalar('SELECT return_id FROM customer_returns WHERE order_id=%s', (order,))
+        approve = FormPage(manager.get('/admin/returns')).form(f'/admin/returns/{return_id}/review', decision='APPROVED')
+        self.assertEqual(submit(manager, approve).status_code, 200)
+        submit(manager, approve)
+        self.assertEqual(self.stock(), 16)
+        self.assertIn(b'Approved', customer.get('/returns').data)
+
+        payment = self.payment_id(order)
+        failure = FormPage(manager.get(f'/admin/orders/{order}/payments')).form(f'/admin/payments/{payment}/status', payment_status='FAILED')
+        self.assertEqual(submit(manager, failure).status_code, 200)
+        attempt = FormPage(manager.get(f'/admin/orders/{order}/payments')).form(f'/admin/orders/{order}/payments/create')
+        self.assertEqual(submit(manager, attempt, payment_method='CASH').status_code, 200)
+        submit(manager, attempt)
+        payment = self.payment_id(order)
+        success = FormPage(manager.get(f'/admin/orders/{order}/payments')).form(f'/admin/payments/{payment}/status', payment_status='SUCCESS')
+        self.assertEqual(submit(manager, success).status_code, 200)
+        self.assertEqual(self.payment_status(payment), 'SUCCESS')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM payments WHERE order_id=%s', (order,)), 2)
+        self.assertIn(b'Success', customer.get('/payments').data)
+        self.assertIn(b'$37.50', customer.get(f'/orders/{order}/payments').data)
+        self.assertEqual(self.stock(), 16)
+
+        # A separate placed order exercises customer cancellation and retained payment audit.
+        cart = submit(customer, add)
+        address = FormPage(customer.get('/checkout')).form('/checkout')
+        review = submit(customer, address, shipping_address='456 Synthetic Road, Chicago, IL 60601')
+        submit(customer, FormPage(review).form('/checkout/place-order'))
+        cancelled = self.scalar('SELECT MAX(order_id) FROM customer_orders WHERE customer_id=%s', (customer_id,))
+        cancel = FormPage(customer.get(f'/orders/{cancelled}')).form(f'/orders/{cancelled}/cancel')
+        self.assertIn('data-confirm', cancel)
+        self.assertEqual(submit(customer, cancel).status_code, 200)
+        submit(customer, cancel)
+        self.assertEqual(self.stock(), 16)
+        self.assertNotIn(f'/orders/{cancelled}', FormPage(customer.get('/orders')).links)
+        self.assertEqual(self.payment_status(self.payment_id(cancelled)), 'FAILED')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM order_items WHERE order_id=%s', (cancelled,)), 1)
+
+        logout = FormPage(customer.get('/payments')).form('/logout')
+        self.assertEqual(submit(customer, logout).status_code, 200)
+        for path in ('/cart', '/orders', '/returns', '/payments'):
+            self.assertIn('/login', customer.get(path).location)
+
+    def test_checkout_price_change_rolls_back_and_requires_fresh_review(self):
+        token = self.prepare_checkout()
+        counts = {table: self.scalar(f'SELECT COUNT(*) FROM {table}') for table in ('customer_orders', 'order_items', 'payments')}
+        with database(transaction=True) as (_, q):
+            q.execute('UPDATE parts SET price=14.75 WHERE part_id=%s', (self.part,))
+        response = self.post('/checkout/place-order', checkout_token=token)
+        self.assertTrue(response.location.endswith('/checkout'))
+        for table, count in counts.items():
+            self.assertEqual(self.scalar(f'SELECT COUNT(*) FROM {table}'), count)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM checkout_requests WHERE token=%s', (token,)), 0)
+        review = self.client.get('/checkout')
+        self.assertIn(b'$29.50', review.data)
+        fresh = FormPage(review).form('/checkout/place-order')
+        self.assertNotEqual(fresh['data']['checkout_token'], token)
+        self.post('/checkout/place-order', checkout_token=token)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(submit(self.client, fresh).status_code, 200)
+        with self.client.session_transaction() as session:
+            order = session['last_order_id']
+        self.assertEqual(self.scalar('SELECT amount FROM payments WHERE order_id=%s', (order,)), Decimal('29.50'))
+        self.assertEqual(self.stock(), 10)
+
+    def test_invalid_address_form_cannot_reuse_previous_checkout_token(self):
+        token = self.prepare_checkout()
+        form = FormPage(self.client.get('/checkout')).form('/checkout')
+        response = submit(self.client, form, shipping_address='short')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(FormPage(response).form('/checkout')['data']['shipping_address'], 'short')
+        self.assertNotIn('/checkout/place-order', [form['action'] for form in FormPage(response).forms])
+        self.post('/checkout/place-order', checkout_token=token)
+        self.assertEqual(self.stock(), 12)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM checkout_requests WHERE token=%s', (token,)), 0)
+
+    def test_all_post_routes_reject_missing_and_wrong_csrf(self):
+        for client in (self.new_client(customer=1), self.new_client(employee=1)):
+            for rule in app.url_map.iter_rules():
+                if 'POST' not in rule.methods:
+                    continue
+                path = re.sub(r'<[^>]+>', lambda match: 'increase' if match.group() == '<action>' else '1', rule.rule)
+                for data in ({}, {'csrf_token': 'not-the-session-token'}):
+                    response = client.post(path, data=data)
+                    self.assertEqual(response.status_code, 400, path)
+        self.assertEqual(self.stock(), 12)
+
+    def test_revoked_manager_session_loses_all_admin_access(self):
+        username = self.create_workflow_account('manager')
+        manager = self.sign_in_through_form(username, 'employee')
+        with database(transaction=True) as (_, q):
+            q.execute("UPDATE employees SET employee_role='Staff' WHERE username=%s", (username,))
+        for rule in app.url_map.iter_rules():
+            if not rule.rule.startswith('/admin'):
+                continue
+            path = re.sub(r'<[^>]+>', '1', rule.rule)
+            if 'GET' in rule.methods:
+                self.assertEqual(manager.get(path).status_code, 403, path)
+            if 'POST' in rule.methods:
+                self.assertEqual(self.post(path, client=manager).status_code, 403, path)
+        self.assertEqual(self.stock(), 12)
+
+    def test_local_account_creation_rejects_duplicates_and_invalid_input(self):
+        username = self.create_workflow_account('customer')
+        before = self.scalar('SELECT COUNT(*) FROM customers')
+        result = app.test_cli_runner().invoke(args=['create-account', '--account', 'customer', '--username', username,
+            '--name', 'Duplicate', '--email', 'duplicate-' + uuid4().hex + '@example.invalid'],
+            input=self.password + '\n' + self.password + '\n')
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn('Account not created', result.output)
+        self.assertNotIn(self.password, result.output)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customers'), before)
+        self.sign_in_through_form(username)  # duplicate attempt did not replace the original credentials
+        result = app.test_cli_runner().invoke(args=['create-account', '--account', 'customer', '--username', 'invalid',
+            '--name', 'Invalid', '--email', 'missing-at-sign'], input=self.password + '\n' + self.password + '\n')
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM customers'), before)

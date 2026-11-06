@@ -50,6 +50,7 @@ def get_cart():
 def cart_changed(cart):
     session["cart"] = cart
     session.pop("checkout_token", None)
+    session.pop("checkout_prices", None)
 
 
 def cart_summary():
@@ -74,14 +75,20 @@ def cart_summary():
     return items, total
 
 
-def render_checkout(error=None, status=200, saved=False):
+def render_checkout(error=None, status=200, address_input=None):
     items, total = cart_summary()
-    if "checkout_token" not in session:
-        session["checkout_token"] = secrets.token_hex(32)
+    prices = {str(item["part_id"]): format(item["price"], ".2f") for item in items}
+    if error or prices != session.get("checkout_prices"):
+        session.pop("checkout_token", None)
+    if not error:
+        session["checkout_prices"] = prices
+        if "checkout_token" not in session:
+            session["checkout_token"] = secrets.token_hex(32)
     return render_template("checkout.html", items=items, total=total,
-                           shipping_address=session.get("shipping_address", ""),
-                           checkout_token=session["checkout_token"],
-                           error=error, saved=saved), status
+                           shipping_address=address_input if address_input is not None else session.get("shipping_address", ""),
+                           checkout_token=session.get("checkout_token", ""),
+                           stock_available=all(item["quantity"] <= item["quantity_on_hand"] for item in items),
+                           error=error), status
 
 
 @app.errorhandler(mysql.connector.Error)
@@ -275,7 +282,7 @@ def checkout():
     if request.method == "POST":
         address = request.form.get("shipping_address", "").strip()
         if not 10 <= len(address) <= 255:
-            return render_checkout("Enter a complete shipping address (10–255 characters).", 400)
+            return render_checkout("Enter a complete shipping address (10–255 characters).", 400, address_input=address)
         if address != session.get("shipping_address"):
             session.pop("checkout_token", None)
         session["shipping_address"] = address
@@ -328,6 +335,7 @@ def place_demo_order():
             session.pop("cart", None)
             session.pop("shipping_address", None)
             session.pop("checkout_token", None)
+            session.pop("checkout_prices", None)
             session["last_order_id"] = prior["order_id"]
             return redirect(url_for("order_success"))
 
@@ -362,6 +370,11 @@ def place_demo_order():
                 raise ValueError(
                     f"Not enough stock for {part['part_name']}."
                 )
+
+            prices = session.get("checkout_prices", {})
+            if not isinstance(prices, dict) or prices.get(str(part_id)) != format(part["price"], ".2f"):
+                session.pop("checkout_token", None)
+                raise ValueError("Product prices changed or the price review expired. Review the updated total and place your order again.")
 
             order_products.append((part, quantity))
 
@@ -414,6 +427,7 @@ def place_demo_order():
         session.pop("cart", None)
         session.pop("shipping_address", None)
         session.pop("checkout_token", None)
+        session.pop("checkout_prices", None)
         session["last_order_id"] = order_id
 
         return redirect(url_for("order_success"))

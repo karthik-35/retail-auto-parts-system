@@ -26,7 +26,8 @@ class ShoppingTests(unittest.TestCase):
 
     def checkout_session(self):
         with self.client.session_transaction() as session:
-            session.update(cart={'2': 2}, shipping_address='123 Test Street, Chicago, IL 60601', checkout_token='a' * 64)
+            session.update(cart={'2': 2}, shipping_address='123 Test Street, Chicago, IL 60601',
+                           checkout_token='a' * 64, checkout_prices={'2': '12.50'})
 
     def test_home_and_empty_cart_render(self):
         for path in ('/', '/cart'):
@@ -151,3 +152,42 @@ class ShoppingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn(b'SENSITIVE-CONNECTION-DETAILS', response.data)
         self.assertNotIn(b'Traceback', response.data)
+
+    def test_price_change_after_review_requires_new_confirmation(self):
+        self.checkout_session()
+        self.cursor.lastrowid = 15
+        self.cursor.fetchone.return_value = {'part_id': 2, 'part_name': 'Brake pad', 'part_number': 'BP',
+                                            'price': Decimal('12.50'), 'quantity_on_hand': 9}
+        self.assertEqual(self.client.get('/checkout').status_code, 200)
+        with self.client.session_transaction() as session:
+            token = session['checkout_token']
+        self.cursor.execute.reset_mock()
+        self.cursor.fetchone.side_effect = [
+            {'customer_id': 1, 'order_id': None},
+            {'part_id': 2, 'part_name': 'Brake pad', 'price': Decimal('19.99'), 'quantity_on_hand': 9},
+        ]
+        response = self.post('/checkout/place-order', checkout_token=token)
+        self.assertTrue(response.location.endswith('/checkout'))
+        self.connection.rollback.assert_called_once()
+        self.connection.commit.assert_not_called()
+        self.assertFalse(any('INSERT INTO customer_orders' in c.args[0] for c in self.cursor.execute.call_args_list))
+
+    def test_invalid_address_preserves_draft_and_blocks_old_saved_address(self):
+        self.checkout_session()
+        self.cursor.fetchone.return_value = {'part_id': 2, 'part_name': 'Brake pad', 'part_number': 'BP',
+                                            'price': Decimal('12.50'), 'quantity_on_hand': 9}
+        response = self.post('/checkout', shipping_address='short')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b'>short</textarea>', response.data)
+        self.assertNotIn(b'action="/checkout/place-order"', response.data)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('checkout_token', session)
+
+    def test_checkout_shows_stock_shortage_and_cart_recovery_link(self):
+        self.checkout_session()
+        self.cursor.fetchone.return_value = {'part_id': 2, 'part_name': 'Brake pad', 'part_number': 'BP',
+                                            'price': Decimal('12.50'), 'quantity_on_hand': 1}
+        response = self.client.get('/checkout')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Only 1 available', response.data)
+        self.assertNotIn(b'action="/checkout/place-order"', response.data)

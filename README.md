@@ -162,6 +162,8 @@ Order transitions are `PLACED → PROCESSING → SHIPPED → DELIVERED`, or `PLA
 
 Checkout records its token and all order/item/inventory/payment writes in one transaction. A duplicate token waits for the first transaction and returns the same order. Keep token rows as long as their orders exist to preserve replay protection. SQL values use placeholders; sorting and static table selections use explicit allowlists.
 
+Checkout also remembers the displayed product prices in the signed session. If a price changes before submission, the entire transaction rolls back and the customer must review the new total with a fresh checkout token. Refreshing a changed price review invalidates the previous form. An invalid address submission preserves the entered draft, removes its checkout token, and hides the place-order form until the address is corrected or the saved address is reviewed again. Known stock shortages appear beside the affected products with a link back to the cart; stock is still rechecked under locks at submission.
+
 Customer order details remain accessible to their owner for a known cancelled order URL, with a cancelled notice; the customer history never lists it. Admin history intentionally includes cancelled records. Product prices on existing orders are read from `order_items.unit_price_at_order`, even after the catalog price changes.
 
 The checkout is a course demonstration and **collects no payment**. Real payment/refund processing, supplier payment/notification processing, partial supplier receipts, email delivery, self-service registration/password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
@@ -184,7 +186,7 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 
 Verification completed during implementation:
 
-- 105 unit tests passed; 54 real-MySQL integration tests passed (159 total).
+- 108 unit tests passed; 60 real-MySQL integration tests passed (168 total).
 - Checkout created orders/items and deducted stock; price snapshots and totals were correct.
 - Two simultaneous checkout POSTs created one order and deducted stock once; competing customers could not oversell the last units.
 - Two simultaneous cancellations, including a customer/admin race, restored stock once.
@@ -200,12 +202,19 @@ Verification completed during implementation:
 - A failing later purchase-order line rolled back earlier stock additions and status changes; correcting the synthetic problem allowed a successful one-time retry.
 - Payments covered atomic checkout records, selected methods, server-computed amounts/references, customer ownership, manager authorization, CSRF, status filters, valid/invalid transitions, and saved order totals.
 - Concurrent payment retries, stale-form replay, competing status decisions, duplicate legacy attempts, and cancellation/payment races preserved transaction invariants. A real unique-reference constraint failure rolled back the whole checkout and permitted retry.
+- The full workflow submits rendered HTML forms, including their actual CSRF tokens, selected options, and externally associated inventory inputs. It creates synthetic customer/manager accounts through the supported local CLI, signs in through the login form, receives supplier stock, shops, checks out, fulfills an order, approves a return, reviews/retries payments, cancels a second order, and signs out. Inventory is checked after every stock-changing step.
+- Every POST route rejects missing and incorrect CSRF tokens. A manager whose database role changes to Staff loses access to every admin route, including with an existing session. Duplicate and invalid local account creation preserve the original account and credentials.
+- New checkout regressions cover price changes between review and submission, transaction rollback and fresh confirmation, invalid-address draft preservation/token rejection, and visible stock-shortage recovery.
 - Customer HTTP pages were read against the development database; its five pre-existing cancelled orders were excluded.
-- For the returns, supplier-order, and payment milestones, fingerprints of all rows in the 14 existing development tables matched before and after testing, including credentials, payments, and the existing return request.
+- For the returns, supplier-order, payment, and end-to-end milestones, fingerprints of all rows in the 14 existing development tables matched before and after testing, including credentials, payments, and the existing return request.
 - The stale project server was restarted on port 5001 and the final routes, static assets, and CSRF form markup were checked over HTTP.
 - Browser automation was unavailable, so desktop/mobile visual inspection and native confirmation-dialog interaction still need a manual pass.
 
 The test runs created `retail_auto_parts_test_c269da1c8031` and `retail_auto_parts_test_d7f289d78a23`. The returns milestone also created `retail_auto_parts_test_55bee58da8a8`; supplier-order tests used `retail_auto_parts_test_cd4531a24137`, and payment tests used `retail_auto_parts_test_3ffd16c05973`. These schemas contain only synthetic test data and are intentionally retained for inspection.
+
+The end-to-end milestone used `retail_auto_parts_test_397c7dcfe062` while developing the form harness; the final 60-test passing run used `retail_auto_parts_test_f0248faa8fb4`. These are also retained. No schema migration or new dependency was needed.
+
+**Verification boundary:** the Python suites automate Flask HTTP requests, server-rendered form wiring, SQL constraints, and transactions. They do not run browser JavaScript or evaluate layout. The browser access host was unavailable during this milestone, so native confirmation dialogs, back/forward-cache behavior, keyboard interaction, and desktop/mobile visual checks remain manual. Mobile price/stock rows and cart totals now wrap, and long product names/numbers wrap within cards; these CSS changes still need that visual pass. Public self-service signup remains outside the existing application; local account creation and login are the supported, tested registration path.
 
 ## Demonstration and screenshots
 
