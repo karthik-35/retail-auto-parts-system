@@ -1,0 +1,5 @@
+{% extends 'admin/base.html' %}
+{% block title %}Stores{% endblock %}{% block heading %}Store locations{% endblock %}
+{% block admin_content %}<a class="btn btn-primary mb-4" href="{{ url_for('management.store_form') }}">Add store</a>
+<div class="row g-4">{% for store in stores %}<div class="col-md-6"><section class="card p-4 h-100"><h2 class="h5">{{ store.store_name }}</h2><p>{{ store.street_address }}<br>{{ store.city }}, {{ store.state_code }}{% if store.phone %}<br>{{ store.phone }}{% endif %}</p><a href="{{ url_for('management.store_form', store_id=store.store_id) }}">Edit store details</a></section></div>{% endfor %}</div>
+<p class="text-secondary mt-4">New stores appear immediately in customer store selection, inventory, employee assignments, and supplier orders.</p>{% endblock %}

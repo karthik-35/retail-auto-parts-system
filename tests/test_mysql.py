@@ -1248,3 +1248,80 @@ class MySQLTests(unittest.TestCase):
                           address='456 Synthetic Street, Chicago, IL 60601')
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.scalar('SELECT full_name FROM customers WHERE customer_id=%s', (self.other_customer,)), 'Other Test Customer')
+
+    def test_manager_employee_crud_staff_login_and_deactivation_preserve_history(self):
+        manager = self.new_client(employee=1)
+        username = 'web-staff-' + uuid4().hex[:12]
+        create = FormPage(manager.get('/admin/employees/new')).form('/admin/employees/new')
+        values = dict(full_name='Web Staff',email=username+'@example.invalid',username=username,store_id=1,
+                      employee_role='Staff',password=self.password,confirm_password=self.password)
+        response = submit(manager, create, **values)
+        self.assertEqual(response.status_code, 200)
+        employee = self.scalar('SELECT employee_id FROM employees WHERE username=%s', (username,))
+        old_hash = self.scalar('SELECT password_hash FROM employees WHERE employee_id=%s', (employee,))
+        self.assertEqual(submit(manager, create, **values).status_code, 400)
+        staff = app.test_client()
+        response = submit(staff, FormPage(staff.get('/login')).form('/login'), account='employee', username=username, password=self.password)
+        self.assertEqual(response.request.path, '/store')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(staff.get('/admin/').status_code, 403)
+        edit = FormPage(manager.get(f'/admin/employees/{employee}/edit')).form(f'/admin/employees/{employee}/edit')
+        self.assertEqual(submit(manager, edit, full_name='Renamed Staff').status_code, 200)
+        self.assertEqual(self.scalar('SELECT password_hash FROM employees WHERE employee_id=%s', (employee,)), old_hash)
+        with database(transaction=True) as (_,q):
+            q.execute('INSERT INTO supplier_orders (supplier_id,store_id,placed_by_employee_id) VALUES (1,1,%s)', (employee,))
+            purchase = q.lastrowid
+        deactivate = FormPage(manager.get('/admin/employees')).form(f'/admin/employees/{employee}/deactivate')
+        self.assertEqual(submit(manager, deactivate).status_code, 200)
+        self.assertEqual(staff.get('/store').status_code, 403)
+        self.assertEqual(self.scalar('SELECT employee_role FROM employees WHERE employee_id=%s', (employee,)), 'Inactive')
+        self.assertEqual(self.scalar('SELECT placed_by_employee_id FROM supplier_orders WHERE supplier_order_id=%s', (purchase,)), employee)
+        self.assertEqual(self.scalar('SELECT password_hash FROM employees WHERE employee_id=%s', (employee,)), old_hash)
+        self.assertEqual(submit(manager, edit, employee_role='Manager').status_code, 400)
+        self.assertEqual(self.scalar('SELECT employee_role FROM employees WHERE employee_id=%s', (employee,)), 'Inactive')
+        inactive_login = app.test_client()
+        response = submit(inactive_login, FormPage(inactive_login.get('/login')).form('/login'), account='employee', username=username, password=self.password)
+        self.assertEqual(response.status_code, 401)
+        reactivate = FormPage(manager.get(f'/admin/employees/{employee}/edit')).form(f'/admin/employees/{employee}/edit')
+        self.assertEqual(submit(manager, reactivate, employee_role='Staff').status_code, 200)
+        response = submit(inactive_login, FormPage(inactive_login.get('/login')).form('/login'), account='employee', username=username, password=self.password)
+        self.assertEqual(response.request.path, '/store')
+
+    def test_manager_cannot_deactivate_or_demote_self(self):
+        manager = self.new_client(employee=1)
+        response = self.post('/admin/employees/1/deactivate',client=manager,expected_role='Manager',expected_store='1')
+        self.assertEqual(response.status_code,302)
+        edit=FormPage(manager.get('/admin/employees/1/edit')).form('/admin/employees/1/edit')
+        self.assertEqual(submit(manager,edit,employee_role='Staff').status_code,400)
+        self.assertEqual(self.scalar('SELECT employee_role FROM employees WHERE employee_id=1'),'Manager')
+
+    def test_manager_store_creation_replay_edit_and_customer_visibility(self):
+        manager=self.new_client(employee=1)
+        form=FormPage(manager.get('/admin/stores/new')).form('/admin/stores/new')
+        unique='Expansion '+uuid4().hex[:12]
+        fields=dict(store_name=unique,street_address='100 Expansion Way',city='Austin',state_code='tx',phone='555-0199')
+        responses=self.concurrent_posts('/admin/stores/new',[manager,self.new_client(employee=1)],**{**dict(form['data']),**fields})
+        self.assertEqual(sorted(r.status_code for r in responses),[302,400])
+        store=self.scalar('SELECT store_id FROM stores WHERE store_name=%s',(unique,))
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM stores WHERE store_name=%s',(unique,)),1)
+        self.assertEqual(self.scalar('SELECT state_code FROM stores WHERE store_id=%s',(store,)),'TX')
+        self.assertIn(unique.encode(),self.client.get('/stores').data)
+        self.assertIn(unique.encode(),manager.get('/admin/inventory').data)
+        edit=FormPage(manager.get(f'/admin/stores/{store}/edit')).form(f'/admin/stores/{store}/edit')
+        self.assertEqual(submit(manager,edit,city='Houston').status_code,200)
+        self.assertEqual(self.scalar('SELECT city FROM stores WHERE store_id=%s',(store,)),'Houston')
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM inventory WHERE store_id=%s',(store,)),0)
+
+    def test_staff_dashboard_follows_database_store_assignment(self):
+        username=self.create_workflow_account('manager')
+        employee=self.scalar('SELECT employee_id FROM employees WHERE username=%s',(username,))
+        with database(transaction=True) as (_,q):
+            q.execute("INSERT INTO stores (store_name,street_address,city,state_code) VALUES ('Isolated staff store','1 Staff Way','Austin','TX')")
+            store=q.lastrowid
+            q.execute("UPDATE employees SET store_id=%s,employee_role='Staff' WHERE employee_id=%s",(store,employee))
+        staff=self.new_client(employee=employee)
+        page=staff.get('/store?store_id=1')
+        self.assertEqual(page.status_code,200)
+        self.assertIn(b'Isolated staff store',page.data)
+        self.assertNotIn(b'Integration Test Part',page.data)
+        self.assertEqual(staff.get('/admin/employees').status_code,403)

@@ -5,6 +5,8 @@
   {% for endpoint, label in [('overview', 'Overview'), ('orders', 'Orders'), ('returns', 'Returns'), ('products', 'Products'), ('inventory', 'Inventory'), ('contacts', 'Customers & suppliers')] %}<a class="btn btn-sm {{ 'btn-primary' if request.endpoint == 'admin.' + endpoint else 'btn-outline-secondary' }}" href="{{ url_for('admin.' + endpoint) }}">{{ label }}</a>{% endfor %}
   <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'purchasing' else 'btn-outline-secondary' }}" href="{{ url_for('purchasing.index') }}">Supplier orders</a>
   <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'payments' else 'btn-outline-secondary' }}" href="{{ url_for('payments.admin_history') }}">Payments</a>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('management.employees') }}">Employees</a>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('management.stores') }}">Stores</a>
 </nav>
 {% block admin_content %}{% endblock %}
 {% endblock %}

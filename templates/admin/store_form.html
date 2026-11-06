@@ -1,0 +1,6 @@
+{% extends 'admin/base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}Store details{% endblock %}{% block heading %}{{ 'Edit' if store_id else 'Add' }} store{% endblock %}
+{% block admin_content %}<section class="card p-4" style="max-width:720px">{% if error %}<div class="alert alert-warning" role="alert">{{ error }}</div>{% endif %}
+<form method="post">{{ csrf() }}<input type="hidden" name="creation_version" value="{{ creation_version }}"><div class="row g-3">
+{% for name,label,length in [('store_name','Store name',100),('street_address','Street address',200),('city','City',100),('state_code','State (two letters)',2),('phone','Phone (optional)',20)] %}<div class="col-md-6"><label class="form-label" for="{{ name }}">{{ label }}</label><input class="form-control" id="{{ name }}" name="{{ name }}" maxlength="{{ length }}" value="{{ store.get(name) or '' }}" {% if name != 'phone' %}required{% endif %} {% if name == 'state_code' %}minlength="2" pattern="[A-Za-z]{2}"{% endif %}></div>{% endfor %}
+</div><div class="d-flex gap-2 flex-wrap mt-4"><button class="btn btn-primary" type="submit">Save store</button><a class="btn btn-outline-secondary" href="{{ url_for('management.stores') }}">Back to stores</a></div></form></section>{% endblock %}

@@ -12,6 +12,7 @@ from db import database
 
 auth = Blueprint('auth', __name__)
 ADMIN_ROLES = {'manager', 'admin'}
+EMPLOYEE_ROLES = ADMIN_ROLES | {'staff'}
 _dummy_hash = generate_password_hash(secrets.token_urlsafe(32))
 _attempts = OrderedDict()
 _attempts_lock = Lock()
@@ -66,6 +67,23 @@ def admin_required(view):
     return protected
 
 
+def employee_required(view):
+    @wraps(view)
+    def protected(*args, **kwargs):
+        if not session.get('employee_id'):
+            if session.get('customer_id'):
+                abort(403)
+            return redirect(url_for('auth.login', account='employee'))
+        with database() as (_, cursor):
+            cursor.execute('SELECT employee_id,full_name,employee_role,store_id FROM employees WHERE employee_id=%s', (session['employee_id'],))
+            employee = cursor.fetchone()
+        if employee is None or employee['employee_role'].lower() not in EMPLOYEE_ROLES:
+            abort(403)
+        g.employee = employee
+        return view(*args, **kwargs)
+    return protected
+
+
 @auth.before_app_request
 def require_customer_context():
     endpoints = {'view_cart', 'add_to_cart', 'remove_from_cart', 'update_cart', 'clear_cart',
@@ -105,13 +123,17 @@ def login():
                     cursor.execute('SELECT employee_id, full_name, password_hash, employee_role FROM employees WHERE username = %s', (username,))
                 record = cursor.fetchone()
         matched = password_matches(record['password_hash'] if record else None, password[:1024])
-        if matched and record and (account == 'customer' or record['employee_role'].lower() in ADMIN_ROLES):
+        if matched and record and (account == 'customer' or record['employee_role'].lower() in EMPLOYEE_ROLES):
             with _attempts_lock:
                 _attempts.pop(key, None)
             session.clear()
             session[f'{account}_id'] = record[f'{account}_id']
             session['display_name'] = record['full_name']
+            if account == 'employee':
+                session['employee_role'] = record['employee_role']
             flash('You are signed in.', 'success')
+            if account == 'employee' and record['employee_role'].lower() == 'staff':
+                return redirect(url_for('management.staff_home'))
             return redirect(url_for('admin.overview' if account == 'employee' else 'catalog'))
         error = 'Unable to sign in. Check your account type, username, and password.'
     return render_template('login.html', account=account, error=error), (401 if error else 200)

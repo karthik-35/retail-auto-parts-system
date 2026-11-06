@@ -110,6 +110,14 @@ Signed-in customers edit their own contact details at **My Account** (`/account`
 
 This feature uses existing tables with no migration. Its passing isolated test schema was `retail_auto_parts_test_68e3b155eaf4`.
 
+## Employee and store administration
+
+Managers use **Admin → Employees** to create employee logins, edit contact details/store assignments/roles, reset a password explicitly, and deactivate employees. Roles are `Staff`, `Manager`, `Admin`, and `Inactive`. Deactivation implements removal from active personnel without deleting employee records referenced by purchase orders. Existing credentials are unchanged unless a manager explicitly supplies a new password. Inactive users cannot sign in, and existing sessions lose store/admin access immediately. Role changes are serialized, rechecked inside the transaction, and reject stale forms; managers cannot remove their own access or leave the system without a manager.
+
+Every active employee can sign in using the Employee account type. Staff land at **Store mode**, a read-only inventory and recent-order view scoped to their database-assigned store. Managers additionally have the full administration workspace. Staff cannot access admin write operations or customer shopping actions.
+
+**Admin → Stores** adds locations and updates store contact details without changing IDs or deleting history. New stores automatically appear in customer store selection, inventory management, and supplier purchasing. Creation rejects concurrent/replayed forms. Use Inventory or receive a supplier order to stock a new location. Fresh installations seed two synthetic stores; existing databases are never reseeded. These features use existing columns and need no migration.
+
 ## Customer returns
 
 Customer returns use the **existing `customer_returns` table**. No schema migration, account changes, dependency installation, or payment changes are required for this feature.
@@ -196,7 +204,8 @@ The runner creates a unique `retail_auto_parts_test_<random>` schema, imports sy
 
 Verification completed during implementation:
 
-- 115 unit tests passed; 63 real-MySQL integration tests passed (178 total).
+- 123 unit tests passed; 67 real-MySQL integration tests passed (190 total).
+- Employee/store administration covered staff login and store scoping, password preservation, deactivation with retained purchase history, stale roles, self-demotion prevention, and concurrent store creation. The passing isolated schema was `retail_auto_parts_test_ba53c9bfafa4`.
 - Checkout created orders/items and deducted stock; price snapshots and totals were correct.
 - Two simultaneous checkout POSTs created one order and deducted stock once; competing customers could not oversell the last units.
 - Two simultaneous cancellations, including a customer/admin race, restored stock once.

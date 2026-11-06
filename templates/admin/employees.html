@@ -1,0 +1,9 @@
+{% extends 'admin/base.html' %}{% from 'macros.html' import csrf, status_badge %}
+{% block title %}Employees{% endblock %}{% block heading %}Employees{% endblock %}
+{% block admin_content %}
+<p class="text-secondary">Manage employee accounts and store assignments. Deactivation removes access while preserving purchase-order history.</p>
+<a class="btn btn-primary mb-4" href="{{ url_for('management.employee_form') }}">Add employee</a>
+<div class="card table-responsive"><table class="table align-middle mb-0"><caption class="visually-hidden">Employee accounts</caption><thead><tr><th>Name / username</th><th>Store / email</th><th>Role</th><th>Actions</th></tr></thead><tbody>
+{% for employee in employees %}<tr><td>{{ employee.full_name }}<div class="small text-secondary">{{ employee.username }}</div></td><td>{{ employee.store_name }}<div class="small text-secondary">{{ employee.email }}</div></td><td>{{ status_badge(employee.employee_role) }}</td><td><div class="d-flex gap-2 flex-wrap"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('management.employee_form', employee_id=employee.employee_id) }}">Edit</a>
+{% if employee.employee_role|lower != 'inactive' and employee.employee_id != g.admin.employee_id %}<form method="post" action="{{ url_for('management.deactivate', employee_id=employee.employee_id) }}" data-confirm="Deactivate this employee? Store access will be removed; historical records will remain.">{{ csrf() }}<input type="hidden" name="expected_role" value="{{ employee.employee_role }}"><input type="hidden" name="expected_store" value="{{ employee.store_id }}"><button class="btn btn-outline-danger btn-sm" type="submit">Deactivate</button></form>{% endif %}</div></td></tr>{% else %}<tr><td colspan="4">No employees.</td></tr>{% endfor %}
+</tbody></table></div>{% endblock %}

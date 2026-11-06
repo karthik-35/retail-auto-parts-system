@@ -15,21 +15,22 @@
   <nav class="container py-3 d-flex align-items-center justify-content-between flex-wrap gap-3" aria-label="Main navigation">
     <a class="brand" href="{{ url_for('home') }}"><span class="brand-icon" aria-hidden="true">R<span>/</span>A</span> RETAIL AUTO PARTS</a>
     <div class="d-flex align-items-center gap-1 flex-wrap">
-      {% for endpoint, label in [('home', 'Home'), ('catalog', 'Shop'), ('view_cart', 'Cart'), ('order_history', 'My Orders')] %}
+      {% set navigation = [('home', 'Home'), ('catalog', 'Catalog'), ('management.staff_home', 'Store mode')] if session.get('employee_id') else [('home', 'Home'), ('catalog', 'Shop'), ('view_cart', 'Cart'), ('order_history', 'My Orders')] %}
+      {% for endpoint, label in navigation %}
       <a class="nav-link {% if request.endpoint == endpoint %}active{% endif %}" href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ label }}{% if endpoint == 'view_cart' and cart_count %} <span class="cart-count">{{ cart_count }}</span>{% endif %}</a>
       {% if not loop.last %}<span class="nav-divider" aria-hidden="true"></span>{% endif %}
       {% endfor %}
         {% if session.get('customer_id') and not session.get('employee_id') %}<a class="nav-link {% if request.endpoint in ['returns.history', 'returns.order_returns'] %}active{% endif %}" href="{{ url_for('returns.history') }}">My Returns</a>{% endif %}
         {% if session.get('customer_id') and not session.get('employee_id') %}<a class="nav-link {% if request.blueprint == 'payments' %}active{% endif %}" href="{{ url_for('payments.history') }}">My Payments</a>{% endif %}
         {% if session.get('customer_id') and not session.get('employee_id') %}<a class="nav-link" href="{{ url_for('customers.account') }}">My Account</a>{% endif %}
-        {% if session.get('employee_id') %}<a class="nav-link" href="{{ url_for('admin.overview') }}">Admin</a>{% endif %}
+        {% if session.get('employee_id') and session.get('employee_role', 'Manager')|lower in ['manager', 'admin'] %}<a class="nav-link" href="{{ url_for('admin.overview') }}">Admin</a>{% endif %}
         {% if session.get('customer_id') or session.get('employee_id') %}
         <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="nav-link" type="submit">Sign out</button></form>
         {% else %}<a class="nav-link" href="{{ url_for('auth.login') }}">Sign in</a>{% endif %}
     </div>
   </nav>
 </header>
-<div class="context-strip"><div class="container d-flex justify-content-between gap-2 flex-wrap"><a href="{{ url_for('customers.choose_store') }}">Store {{ store_id }} · Change store</a><span>{% if session.get('display_name') %}Signed in as {{ session.display_name }}{% elif demo_mode %}Demo customer{% else %}Welcome to your parts store{% endif %}</span></div></div>
+<div class="context-strip"><div class="container d-flex justify-content-between gap-2 flex-wrap">{% if session.get('employee_id') %}<span>Employee workspace</span>{% else %}<a href="{{ url_for('customers.choose_store') }}">Store {{ store_id }} · Change store</a>{% endif %}<span>{% if session.get('display_name') %}Signed in as {{ session.display_name }}{% elif session.get('employee_id') %}Employee signed in{% elif demo_mode %}Demo customer{% else %}Welcome to your parts store{% endif %}</span></div></div>
 <main class="container py-4 py-lg-5" id="main">
   <div aria-live="polite">
   {% for category, message in get_flashed_messages(with_categories=true) %}
