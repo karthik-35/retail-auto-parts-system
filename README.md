@@ -4,6 +4,8 @@ A university Database Systems project built with Python, Flask, MySQL/InnoDB, Ji
 
 The CSCE 4350.001 Fall 2026 project handout (provided as Project (3)(1).pdf) has now been reviewed. The required-feature completion work is tracked in the feature descriptions and tests below; final report and presentation deliverables also require the team’s own prior reports and contribution statements.
 
+Phase III documentation: [requirements checklist](docs/phase-iii-checklist.md), [system manual](docs/system-manual.md), [implementation report](docs/phase-iii-report.md), and [demonstration/submission guide](docs/demonstration.md).
+
 ## Features
 
 - Homepage and consistent Home / Shop / Cart / My Orders navigation, responsive layouts, accessible labels, status badges, empty states, and feedback.
@@ -96,7 +98,7 @@ flask --app app create-account --account manager --username YOUR_USERNAME --name
 flask --app app create-account --account customer --username CUSTOMER_USERNAME --name "Customer Name" --email "customer@example.com"
 ```
 
-Visit `/login` and choose Customer or Manager. `/admin/` requires an employee with role `Manager` or `Admin` (case-insensitive). `Staff`, customers, and anonymous users cannot access admin reads or writes. There are no hardcoded admin credentials or public role-assignment controls.
+Visit `/login` and choose Customer or Employee (staff or manager). `/admin/` requires an employee with role `Manager` or `Admin` (case-insensitive). `Staff`, customers, and anonymous users cannot access admin reads or writes. Staff can sign in to their assigned-store workspace. There are no hardcoded admin credentials or public role-assignment controls.
 
 With `DEMO_MODE=true`, anonymous customer activity is shared under customer 1. A signed-in customer always uses their own ID; managers must sign out and use a customer account to shop. Disable demo mode for separated customer accounts. Before any deployment beyond localhost, use HTTPS, turn off debugging/demo mode, use a production WSGI server, and use a shared login rate-limit store. The included rate limit is in memory, per process, intended for the local course demo.
 
@@ -245,13 +247,13 @@ Verification completed during implementation:
 - Customer HTTP pages were read against the development database; its five pre-existing cancelled orders were excluded.
 - For the returns, supplier-order, payment, and end-to-end milestones, fingerprints of all rows in the 14 existing development tables matched before and after testing, including credentials, payments, and the existing return request.
 - The stale project server was restarted on port 5001 and the final routes, static assets, and CSRF form markup were checked over HTTP.
-- Browser automation was unavailable, so desktop/mobile visual inspection and native confirmation-dialog interaction still need a manual pass.
+- Earlier milestones had no browser access. This assignment review added a successful headless Chrome pass against a synthetic database: signup/login, store-change confirmation, cart/checkout JavaScript, delivery planning, fulfillment confirmation and customer tracking. Sixteen pages passed at 1365/390/320 pixels with no page overflow or JavaScript errors; account/report/delivery screenshots were reviewed at desktop and mobile sizes. A full human usability/accessibility and alternate-browser pass remains.
 
 The test runs created `retail_auto_parts_test_c269da1c8031` and `retail_auto_parts_test_d7f289d78a23`. The returns milestone also created `retail_auto_parts_test_55bee58da8a8`; supplier-order tests used `retail_auto_parts_test_cd4531a24137`, and payment tests used `retail_auto_parts_test_3ffd16c05973`. These schemas contain only synthetic test data and are intentionally retained for inspection.
 
 The end-to-end milestone used `retail_auto_parts_test_397c7dcfe062` while developing the form harness; the final 60-test passing run used `retail_auto_parts_test_f0248faa8fb4`. These are also retained. No schema migration or new dependency was needed.
 
-**Verification boundary:** the Python suites automate Flask HTTP requests, server-rendered form wiring, SQL constraints, and transactions. They do not run browser JavaScript or evaluate layout. The browser access host was unavailable during this milestone, so native confirmation dialogs, back/forward-cache behavior, keyboard interaction, and desktop/mobile visual checks remain manual. Mobile price/stock rows and cart totals now wrap, and long product names/numbers wrap within cards; these CSS changes still need that visual pass. Customer signup is available at `/register`; both web signup and local account creation are tested. Existing credentials are preserved.
+**Verification boundary:** the Python suites automate Flask HTTP requests, rendered form wiring, SQL constraints, and transactions. A separate temporary headless Chrome harness additionally checked JavaScript, selected confirmation dialogs, and desktop/mobile layouts in an isolated schema. Full keyboard/screen-reader usability, real devices, Safari/Firefox, back/forward-cache interaction and presentation rehearsal remain manual. Customer signup is available at `/register`; web signup and local account creation are tested. All 14 development tables matched their pre-review row fingerprints, including existing credentials. Browser tools, screenshots and test logs were kept outside the repository and are not application dependencies.
 
 ## Demonstration and screenshots
 
