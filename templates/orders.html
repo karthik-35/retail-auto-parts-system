@@ -19,6 +19,9 @@
 
 <div class="container py-5">
     <h1>My Orders</h1>
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+    <div class="alert alert-{{ category }}" role="status">{{ message }}</div>
+    {% endfor %}
     <p class="text-muted">View your previous purchases.</p>
 
     {% if orders %}
@@ -29,6 +32,7 @@
                 <th>Date</th>
                 <th>Status</th>
                 <th>Total</th>
+                <th>Action</th>
             </tr>
         </thead>
         <tbody>
@@ -38,6 +42,20 @@
                 <td>{{ order.order_date }}</td>
                 <td>{{ order.order_status }}</td>
                 <td>${{ "%.2f"|format(order.total) }}</td>
+                <td>
+                    {% if order.order_status == "PLACED" %}
+                    <form method="POST"
+                          action="{{ url_for('cancel_order', order_id=order.order_id) }}"
+                          onsubmit="return confirm('Are you sure you want to cancel this order?');">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-danger btn-sm">
+                            Cancel Order
+                        </button>
+                    </form>
+                    {% else %}
+                        <span class="text-muted">Not available</span>
+                    {% endif %}
+                </td>
             </tr>
             {% endfor %}
         </tbody>

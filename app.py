@@ -1,14 +1,43 @@
 import os
+import secrets
+import hmac
 
 import mysql.connector
 from dotenv import load_dotenv
-from flask import Flask, jsonify
-from flask import Flask, jsonify, render_template, request, session, redirect, url_for
+from flask import Flask, jsonify, render_template, request, session, redirect, url_for, flash
 
 load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+
+
+def csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return session["csrf_token"]
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.before_request
+def protect_forms():
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        expected = session.get("csrf_token", "")
+        supplied = request.form.get("csrf_token", "")
+        if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
+            return "Your form expired. Reload the page and try again.", 400
+
+
+@app.after_request
+def prevent_stale_customer_pages(response):
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    return response
 
 
 @app.route("/")
@@ -397,6 +426,7 @@ def order_history():
             LEFT JOIN order_items oi
                 ON co.order_id = oi.order_id
             WHERE co.customer_id = %s
+                AND co.order_status <> 'CANCELLED'
             GROUP BY
                 co.order_id,
                 co.order_date,
@@ -419,5 +449,107 @@ def order_history():
             connection.close()
 
 
+@app.route("/orders/<int:order_id>/cancel", methods=["POST"])
+def cancel_order(order_id):
+    # Demo customer until authentication is implemented
+    customer_id = 1
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = mysql.connector.connect(
+            host=os.getenv("MYSQL_HOST"),
+            port=int(os.getenv("MYSQL_PORT", "3306")),
+            user=os.getenv("MYSQL_USER"),
+            password=os.getenv("MYSQL_PASSWORD"),
+            database=os.getenv("MYSQL_DATABASE")
+        )
+
+        connection.start_transaction()
+        cursor = connection.cursor(dictionary=True)
+
+        # Lock the order to prevent simultaneous cancellations
+        cursor.execute("""
+            SELECT order_id, store_id, order_status
+            FROM customer_orders
+            WHERE order_id = %s AND customer_id = %s
+            FOR UPDATE
+        """, (order_id, customer_id))
+
+        order = cursor.fetchone()
+
+        if order is None:
+            connection.rollback()
+            flash("Order not found in your account.", "warning")
+            return redirect(url_for("order_history"))
+
+        if order["order_status"] != "PLACED":
+            connection.rollback()
+            flash("Only placed orders can be cancelled. This order was not changed.", "warning")
+            return redirect(url_for("order_history"))
+
+        # Find purchased products and quantities
+        cursor.execute("""
+            SELECT part_id, quantity
+            FROM order_items
+            WHERE order_id = %s
+            ORDER BY part_id
+        """, (order_id,))
+
+        items = cursor.fetchall()
+
+        if not items:
+            raise ValueError("Order has no items.")
+
+        # Restore stock to the original store
+        for item in items:
+            if item["quantity"] <= 0:
+                raise ValueError("Invalid purchased quantity.")
+            cursor.execute("""
+                UPDATE inventory
+                SET quantity_on_hand = quantity_on_hand + %s
+                WHERE store_id = %s AND part_id = %s
+            """, (
+                item["quantity"],
+                order["store_id"],
+                item["part_id"]
+            ))
+
+            if cursor.rowcount != 1:
+                raise ValueError("Could not restore inventory.")
+
+        # Preserve order history, but mark the order cancelled
+        cursor.execute("""
+            UPDATE customer_orders
+            SET order_status = 'CANCELLED'
+            WHERE order_id = %s
+              AND customer_id = %s
+              AND order_status = 'PLACED'
+        """, (order_id, customer_id))
+
+        if cursor.rowcount != 1:
+            raise ValueError("Could not cancel order.")
+
+        connection.commit()
+        flash("Order cancelled. Stock has been restored.", "success")
+        return redirect(url_for("order_history"))
+
+    except (mysql.connector.Error, ValueError):
+        if connection is not None:
+            connection.rollback()
+
+        app.logger.exception("Order cancellation failed")
+        flash("Unable to cancel the order. No changes were saved. Please try again.", "danger")
+        return redirect(url_for("order_history"))
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None and connection.is_connected():
+            connection.close()
+
+
+
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True, port=5001)

@@ -40,6 +40,7 @@
               
                       <form method="POST"
                             action="{{ url_for('update_cart', part_id=item.part_id, action='decrease') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                           <button class="btn btn-outline-secondary btn-sm" type="submit">
                               −
                           </button>
@@ -49,6 +50,7 @@
               
                       <form method="POST"
                             action="{{ url_for('update_cart', part_id=item.part_id, action='increase') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                           <button class="btn btn-outline-secondary btn-sm" type="submit">
                               +
                           </button>
@@ -60,6 +62,7 @@
                 <td>
                   <form method="POST"
                         action="{{ url_for('remove_from_cart', part_id=item.part_id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                       <button type="submit" class="btn btn-danger btn-sm">
                           Remove
                       </button>
