@@ -1,69 +1,9 @@
-
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Checkout - Retail Auto Parts</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-</head>
-<body class="bg-light">
-
-<nav class="navbar navbar-dark bg-dark">
-    <div class="container">
-        <a class="navbar-brand" href="/catalog">Retail Auto Parts</a>
-    </div>
-</nav>
-
-<div class="container py-5" style="max-width: 700px;">
-    <h1>Checkout</h1>
-    <p class="text-muted">Enter your shipping information.</p>
-
-    {% if error %}
-    <div class="alert alert-danger">{{ error }}</div>
-    {% endif %}
-
-    {% if saved %}
-    <div class="alert alert-success">
-        Shipping address saved! No order has been placed yet.
-    </div>
-    {% endif %}
-
-    <div class="card shadow-sm">
-        <div class="card-body">
-            <form method="POST" action="/checkout">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="mb-3">
-                    <label class="form-label">Shipping Address</label>
-                    <textarea
-                        name="shipping_address"
-                        class="form-control"
-                        rows="3"
-                        required
-                    >{{ shipping_address }}</textarea>
-                </div>
-
-                <button type="submit" class="btn btn-success">
-                    Save Shipping Address
-                </button>
-
-                <a href="/cart" class="btn btn-outline-secondary">
-                    Back to Cart
-                </a>
-            </form>
-            {% if shipping_address %}
-            <form method="POST"
-                  action="{{ url_for('place_demo_order') }}"
-                  class="mt-3">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-primary">
-                    Place Demo Order
-                </button>
-            </form>
-{% endif %}
-        </div>
-    </div>
-</div>
-
-</body>
-</html>
+{% extends 'base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}Checkout{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">ONE LAST CHECK</p><h1>Checkout</h1><p class="text-secondary">Save your shipping address, then confirm your order.</p></div><a href="{{ url_for('view_cart') }}">← Back to cart</a></div>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+<div class="row g-4"><div class="col-lg-7"><section class="card p-4"><h2 class="h5 mb-4">1. Shipping address</h2><form method="post" action="{{ url_for('checkout') }}">{{ csrf() }}<label class="form-label" for="shipping_address">Full delivery address</label><textarea id="shipping_address" name="shipping_address" class="form-control" rows="4" required minlength="10" maxlength="255" autocomplete="street-address" aria-describedby="address-help">{{ shipping_address }}</textarea><div id="address-help" class="form-text mb-4">Include street, city, state, and postal code. Maximum 255 characters.</div><button type="submit" class="btn btn-primary">Save shipping address</button></form></section></div>
+<div class="col-lg-5"><section class="card p-4"><h2 class="h5 mb-4">2. Review &amp; place order</h2>{% for item in items %}<div class="d-flex justify-content-between gap-3 mb-3"><div>{{ item.part_name }}<div class="small text-secondary">Qty {{ item.quantity }} · {{ item.part_number }}</div></div><strong>${{ '%.2f'|format(item.subtotal) }}</strong></div>{% endfor %}<hr><div class="d-flex justify-content-between mb-4"><strong>Total</strong><strong class="h4">${{ '%.2f'|format(total) }}</strong></div>
+{% if shipping_address %}<div class="small mb-3"><strong>Ship to</strong><p class="address mb-0">{{ shipping_address }}</p></div><form method="post" action="{{ url_for('place_demo_order') }}" data-single-submit>{{ csrf() }}<input type="hidden" name="checkout_token" value="{{ checkout_token }}"><button type="submit" class="btn btn-primary w-100">Place order · ${{ '%.2f'|format(total) }}</button></form>{% else %}<p class="text-secondary">Save your shipping address to place this order.</p>{% endif %}<p class="small text-secondary mt-3 mb-0">Course demonstration checkout. No payment is collected.</p></section></div></div>
+{% endblock %}

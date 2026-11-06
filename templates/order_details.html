@@ -1,0 +1,8 @@
+{% extends 'base.html' %}{% from 'macros.html' import status_badge, cancel_button, order_lines %}
+{% block title %}Order #{{ order.order_id }}{% endblock %}
+{% block content %}
+<a href="{{ url_for('order_history') }}" class="d-inline-block mb-4">← My Orders</a>
+<div class="page-heading"><div><p class="eyebrow">ORDER DETAILS</p><h1>Order #{{ order.order_id }}</h1><p class="text-secondary mb-0">Placed {{ order.order_date }}</p></div>{{ status_badge(order.order_status) }}</div>
+{% if order.order_status == 'CANCELLED' %}<div class="alert alert-secondary">This order was cancelled and is hidden from your order list.</div>{% endif %}
+<div class="row g-4"><div class="col-lg-8"><section class="card overflow-hidden">{{ order_lines(items, total) }}</section></div><div class="col-lg-4"><section class="card p-4"><h2 class="h5">Shipping address</h2><p class="address">{{ order.shipping_address }}</p><hr>{{ cancel_button(order) }}{% if order.order_status != 'PLACED' %}<p class="text-secondary small mb-0">Cancellation is available only while an order is placed.</p>{% endif %}</section></div></div>
+{% endblock %}

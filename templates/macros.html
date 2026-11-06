@@ -1,0 +1,17 @@
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro status_badge(status) %}<span class="status status-{{ status|lower }}">{{ status|capitalize }}</span>{% endmacro %}
+{% macro cancel_button(order) %}
+{% if order.order_status == 'PLACED' %}
+<form method="post" action="{{ url_for('cancel_order', order_id=order.order_id) }}" data-confirm="Cancel order #{{ order.order_id }}? Its items will be returned to stock.">
+  {{ csrf() }}<button type="submit" class="btn btn-outline-danger btn-sm">Cancel Order</button>
+</form>
+{% endif %}
+{% endmacro %}
+{% macro order_lines(items, total) %}
+<div class="table-responsive"><table class="table align-middle mb-0">
+<caption class="visually-hidden">Purchased products and order total</caption>
+<thead><tr><th scope="col">Product</th><th scope="col" class="text-end">Price</th><th scope="col" class="text-end">Quantity</th><th scope="col" class="text-end">Subtotal</th></tr></thead>
+<tbody>{% for item in items %}<tr><td><strong>{{ item.part_name }}</strong><div class="small text-secondary">{{ item.part_number }}</div></td><td class="text-end">${{ '%.2f'|format(item.unit_price_at_order) }}</td><td class="text-end">{{ item.quantity }}</td><td class="text-end">${{ '%.2f'|format(item.subtotal) }}</td></tr>{% else %}<tr><td colspan="4">No items recorded for this order.</td></tr>{% endfor %}</tbody>
+<tfoot><tr><th scope="row" colspan="3">Order total</th><td class="text-end fw-bold">${{ '%.2f'|format(total) }}</td></tr></tfoot>
+</table></div>
+{% endmacro %}

@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<section class="hero p-4 p-lg-5 mb-4">
+  <div class="row align-items-center g-5">
+    <div class="col-lg-8"><p class="eyebrow">KEEP YOUR NEXT PROJECT MOVING</p><h1 class="display-4 fw-bold mb-3">The right parts.<br>A smoother ride.</h1><p class="lead mb-4">Find what you need, check availability, and get your next repair underway.</p><a href="{{ url_for('catalog') }}" class="btn btn-accent btn-lg">Shop auto parts <span aria-hidden="true">↗</span></a><a href="{{ url_for('order_history') }}" class="btn btn-outline-light btn-lg ms-sm-2 mt-2 mt-sm-0">View my orders</a></div>
+    <div class="col-lg-4"><div class="hero-panel"><span class="eyebrow">FROM SEARCH TO CHECKOUT</span><ol class="steps mb-0"><li><strong>Find your part</strong><span>Search by name or part number.</span></li><li><strong>Check stock</strong><span>See what’s available at your store.</span></li><li><strong>Track your order</strong><span>Review every item in one place.</span></li></ol></div></div>
+  </div>
+</section>
+<div class="row g-3">
+  {% for number, title, description in [('01', 'Shop with clarity', 'Compare new and rebuilt parts, with prices and stock shown up front.'), ('02', 'Stay in control', 'Adjust your cart and review your shipping address before placing an order.'), ('03', 'Keep a clear record', 'See your order details and cancel eligible orders from your account.')] %}
+  <div class="col-md-4"><div class="card h-100 p-4"><span class="feature-number">{{ number }}</span><h2 class="h5 mt-3">{{ title }}</h2><p class="text-secondary mb-0">{{ description }}</p></div></div>
+  {% endfor %}
+</div>
+{% endblock %}

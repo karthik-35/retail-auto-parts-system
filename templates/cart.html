@@ -1,96 +1,14 @@
-
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Shopping Cart - Retail Auto Parts</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-</head>
-<body class="bg-light">
-
-<nav class="navbar navbar-dark bg-dark">
-    <div class="container">
-        <a class="navbar-brand" href="/catalog">Retail Auto Parts</a>
-    </div>
-</nav>
-
-<div class="container py-5">
-    <h1>Shopping Cart</h1>
-    <p class="text-muted">Review the products you've added.</p>
-
-    {% if items %}
-    <table class="table table-bordered bg-white">
-        <thead>
-            <tr>
-                <th>Product</th>
-                <th>Price</th>
-                <th>Quantity</th>
-                <th>Subtotal</th>
-                <th>Action</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for item in items %}
-            <tr>
-                <td>{{ item.name }}</td>
-                <td>${{ item.price }}</td>
-                <td>
-                  <div class="d-flex align-items-center gap-2">
-              
-                      <form method="POST"
-                            action="{{ url_for('update_cart', part_id=item.part_id, action='decrease') }}">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                          <button class="btn btn-outline-secondary btn-sm" type="submit">
-                              −
-                          </button>
-                      </form>
-              
-                      <span>{{ item.quantity }}</span>
-              
-                      <form method="POST"
-                            action="{{ url_for('update_cart', part_id=item.part_id, action='increase') }}">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                          <button class="btn btn-outline-secondary btn-sm" type="submit">
-                              +
-                          </button>
-                      </form>
-              
-                  </div>
-              </td>
-                <td>${{ item.subtotal }}</td>
-                <td>
-                  <form method="POST"
-                        action="{{ url_for('remove_from_cart', part_id=item.part_id) }}">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <button type="submit" class="btn btn-danger btn-sm">
-                          Remove
-                      </button>
-                  </form>
-              </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-
-    <h3 class="text-end">Total: ${{ total }}</h3>
-    {% else %}
-    <p>Your cart is empty.</p>
-    {% endif %}
-
-    <a href="/catalog" class="btn btn-primary mt-3">
-        Continue Shopping
-    </a>
-
-    {% if items %}
-    <a href="/checkout" class="btn btn-success mt-3 ms-2">
-        Proceed to Checkout
-    </a>
-    {% endif %}
-
-
-
-</div>
-
-</body>
-</html>
+{% extends 'base.html' %}{% from 'macros.html' import csrf %}
+{% block title %}Your cart{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">READY WHEN YOU ARE</p><h1>Your cart</h1><p class="text-secondary">Review your parts before checkout.</p></div><a href="{{ url_for('catalog') }}">Continue shopping →</a></div>
+{% if cart_error %}<div class="alert alert-warning">{{ cart_error }}</div><form action="{{ url_for('clear_cart') }}" method="post">{{ csrf() }}<button class="btn btn-outline-danger">Clear cart</button></form>
+{% elif items %}
+<div class="card overflow-hidden"><div class="table-responsive"><table class="table align-middle mb-0"><caption class="visually-hidden">Shopping cart with quantity controls</caption><thead><tr><th scope="col">Product</th><th scope="col">Price</th><th scope="col">Quantity</th><th scope="col">Subtotal</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead><tbody>
+{% for item in items %}<tr><td><strong>{{ item.part_name }}</strong><div class="small text-secondary">{{ item.part_number }}</div>{% if item.quantity > item.quantity_on_hand %}<div class="small text-danger">Only {{ item.quantity_on_hand }} available. Reduce quantity to continue.</div>{% endif %}</td><td>${{ '%.2f'|format(item.price) }}</td><td><div class="d-flex align-items-center gap-3">
+{% for action, symbol in [('decrease', '−'), ('increase', '+')] %}{% if action == 'increase' %}<span>{{ item.quantity }}</span>{% endif %}<form method="post" action="{{ url_for('update_cart', part_id=item.part_id, action=action) }}">{{ csrf() }}<button class="btn btn-outline-secondary btn-sm quantity-button" type="submit" aria-label="{{ action|capitalize }} quantity of {{ item.part_name }}" {% if action == 'increase' and (item.quantity >= 10 or item.quantity >= item.quantity_on_hand) %}disabled{% endif %}>{{ symbol }}</button></form>{% endfor %}
+</div></td><td class="fw-semibold">${{ '%.2f'|format(item.subtotal) }}</td><td><form method="post" action="{{ url_for('remove_from_cart', part_id=item.part_id) }}">{{ csrf() }}<button class="btn btn-outline-danger btn-sm" type="submit" aria-label="Remove {{ item.part_name }}">Remove</button></form></td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="d-flex justify-content-end mt-4"><div class="summary-card"><div class="d-flex justify-content-between gap-5 mb-3"><strong>Order total</strong><strong class="h4 mb-0">${{ '%.2f'|format(total) }}</strong></div><p class="small text-secondary">Availability is checked again when you place your order.</p><a href="{{ url_for('checkout') }}" class="btn btn-primary w-100">Proceed to checkout →</a></div></div>
+{% else %}<div class="empty-state"><h2 class="h4">Your next repair starts here</h2><p class="text-secondary">Your cart is empty. Browse the catalog to find your parts.</p><a href="{{ url_for('catalog') }}" class="btn btn-primary">Shop auto parts</a></div>{% endif %}
+{% endblock %}
