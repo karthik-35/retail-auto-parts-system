@@ -1,9 +1,9 @@
+"""Shared transaction steps. Call only after locking the customer_orders row."""
 from decimal import Decimal
 from flask import abort
 from auth import current_customer_id
 from db import database
 
-"""Shared transaction steps. Call only after locking the customer_orders row."""
 VALID_TRANSITIONS = {
     'PLACED': ('PROCESSING', 'CANCELLED'),
     'PROCESSING': ('SHIPPED',),

@@ -1,8 +1,10 @@
+import os
 import unittest
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from werkzeug.security import generate_password_hash
 
+os.environ.setdefault('FLASK_SECRET_KEY', 'isolated-test-secret')
 from app import app
 from auth import _attempts, password_matches
 from orders import transition_order

@@ -10,7 +10,7 @@ from app import app
 
 class OrderTests(unittest.TestCase):
     def setUp(self):
-        app.config.update(TESTING=True)
+        app.config.update(TESTING=True, DEMO_MODE=True, STORE_ID=1)
         self.client = app.test_client()
         self.connection = MagicMock()
         self.cursor = self.connection.cursor.return_value

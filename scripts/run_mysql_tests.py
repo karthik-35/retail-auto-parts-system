@@ -34,7 +34,7 @@ def main():
     os.environ['RUN_MYSQL_TESTS'] = '1'
     os.environ['TEST_MYSQL_DATABASE'] = name
     from app import app
-    app.config.update(MYSQL_DATABASE=name, TESTING=True, DEMO_MODE=True)
+    app.config.update(MYSQL_DATABASE=name, TESTING=True, DEMO_MODE=True, STORE_ID=1)
     result = app.test_cli_runner().invoke(args=['init-empty-db'])
     if result.exit_code:
         print(result.output)

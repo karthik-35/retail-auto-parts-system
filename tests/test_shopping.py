@@ -1,13 +1,16 @@
+import os
 import unittest
+import mysql.connector
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+os.environ.setdefault('FLASK_SECRET_KEY', 'isolated-test-secret')
 from app import app
 
 
 class ShoppingTests(unittest.TestCase):
     def setUp(self):
-        app.config.update(TESTING=True, DEMO_MODE=True)
+        app.config.update(TESTING=True, DEMO_MODE=True, STORE_ID=1)
         self.client = app.test_client()
         self.connection = MagicMock()
         self.cursor = self.connection.cursor.return_value
@@ -141,3 +144,10 @@ class ShoppingTests(unittest.TestCase):
     def test_all_post_routes_reject_missing_csrf(self):
         for path in ('/cart/add/1', '/cart/remove/1', '/cart/update/1/increase', '/cart/clear', '/checkout', '/checkout/place-order'):
             self.assertEqual(self.client.post(path).status_code, 400, path)
+
+    def test_database_error_page_does_not_leak_exception(self):
+        with patch('mysql.connector.connect', side_effect=mysql.connector.Error('SENSITIVE-CONNECTION-DETAILS')):
+            response = self.client.get('/catalog')
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn(b'SENSITIVE-CONNECTION-DETAILS', response.data)
+        self.assertNotIn(b'Traceback', response.data)

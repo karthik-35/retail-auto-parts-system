@@ -9,6 +9,7 @@ from threading import Barrier
 from uuid import uuid4
 
 from werkzeug.security import generate_password_hash
+os.environ.setdefault('FLASK_SECRET_KEY', 'isolated-test-secret')
 from app import app
 from auth import _attempts
 from db import database
@@ -261,3 +262,20 @@ class MySQLTests(unittest.TestCase):
         self.assertIn(b'Integration Test Part', response.data)
         self.assertIn(b'in stock', response.data)
         self.assertNotIn(b'Integration Test Part', self.client.get('/catalog?search=nonexistent-unique-name').data)
+
+    def test_competing_customers_cannot_oversell_last_units(self):
+        with database(transaction=True) as (_, q):
+            q.execute('UPDATE inventory SET quantity_on_hand=2 WHERE store_id=1 AND part_id=%s', (self.part,))
+        other = self.new_client(customer=self.other_customer)
+        first_token = self.prepare_checkout()
+        second_token = self.prepare_checkout(client=other)
+        barrier = Barrier(2)
+        def buy(client, token):
+            barrier.wait(timeout=10)
+            return self.post('/checkout/place-order', client=client, checkout_token=token)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(buy, self.client, first_token), pool.submit(buy, other, second_token)]
+            responses = [future.result() for future in futures]
+        self.assertEqual(sum(r.location.endswith('/order-success') for r in responses), 1)
+        self.assertEqual(self.stock(), 0)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM order_items WHERE part_id=%s', (self.part,)), 1)

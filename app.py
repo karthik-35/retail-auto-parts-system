@@ -563,7 +563,6 @@ def cancel_order(order_id):
 
 app.register_blueprint(auth)
 app.register_blueprint(admin)
-app.config["AUTH_ENDPOINTS"] = ["auth.login"]
 register_commands(app)
 
 
