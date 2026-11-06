@@ -25,7 +25,7 @@ class OrderTests(unittest.TestCase):
         return self.client.post(f'/orders/{order_id}/cancel', data={'csrf_token': 'test-token'})
 
     def given_order(self, status='PLACED'):
-        self.cursor.fetchone.return_value = {'order_id': 7, 'store_id': 1, 'order_status': status}
+        self.cursor.fetchone.side_effect = [{'order_id': 7, 'store_id': 1, 'order_status': status}, None]
         self.cursor.fetchall.return_value = [{'part_id': 2, 'quantity': 3}]
 
     def test_history_filters_cancelled_in_database_and_is_not_cached(self):

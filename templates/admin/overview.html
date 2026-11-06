@@ -1,0 +1,6 @@
+{% extends 'admin/base.html' %}{% from 'macros.html' import status_badge %}
+{% block title %}Admin overview{% endblock %}
+{% block admin_content %}
+<div class="row g-3 mb-4">{% for label, value in [('Products', products), ('Units on hand', inventory.units), ('Stock lines at reorder level', inventory.low), ('Non-cancelled order value', '$%.2f'|format(value))] %}<div class="col-sm-6 col-xl-3"><section class="card p-4 h-100"><p class="text-secondary small">{{ label }}</p><div class="metric-value">{{ value }}</div></section></div>{% endfor %}</div>
+<section class="card p-4"><h2 class="h5 mb-4">Order overview</h2><div class="d-flex gap-4 flex-wrap">{% for row in statuses %}<a class="text-decoration-none" href="{{ url_for('admin.orders', status=row.order_status) }}">{{ status_badge(row.order_status) }} <strong class="ms-2">{{ row.count }}</strong></a>{% else %}<p class="text-secondary mb-0">No orders yet.</p>{% endfor %}</div></section>
+{% endblock %}

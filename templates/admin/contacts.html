@@ -1,0 +1,5 @@
+{% extends 'admin/base.html' %}
+{% block title %}Customers & suppliers{% endblock %}{% block heading %}Customers & suppliers{% endblock %}
+{% block admin_content %}
+{% for heading, records, kind in [('Customers', customers, 'customer'), ('Suppliers', suppliers, 'supplier')] %}<h2 class="h5 mt-4 mb-3">{{ heading }}</h2><div class="card overflow-hidden"><div class="table-responsive"><table class="table mb-0"><caption class="visually-hidden">{{ heading }} directory</caption><thead><tr><th>Name</th><th>Email</th><th>Phone</th></tr></thead><tbody>{% for record in records %}<tr><td>{{ record.full_name if kind == 'customer' else record.supplier_name }}</td><td>{{ (record.email if kind == 'customer' else record.contact_email) or '—' }}</td><td>{{ record.phone or '—' }}</td></tr>{% else %}<tr><td colspan="3">No records yet.</td></tr>{% endfor %}</tbody></table></div></div>{% endfor %}
+{% endblock %}

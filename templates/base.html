@@ -28,7 +28,7 @@
     </div>
   </nav>
 </header>
-<div class="context-strip"><div class="container d-flex justify-content-between gap-2 flex-wrap"><span>Quality parts. Clear availability.</span><span>{% if session.get('display_name') %}Signed in as {{ session.display_name }}{% elif demo_mode %}Demo customer · Store 1{% else %}Welcome to your parts store{% endif %}</span></div></div>
+<div class="context-strip"><div class="container d-flex justify-content-between gap-2 flex-wrap"><span>Quality parts. Clear availability.</span><span>{% if session.get('display_name') %}Signed in as {{ session.display_name }}{% elif demo_mode %}Demo customer · Store {{ store_id }}{% else %}Welcome to your parts store{% endif %}</span></div></div>
 <main class="container py-4 py-lg-5" id="main">
   <div aria-live="polite">
   {% for category, message in get_flashed_messages(with_categories=true) %}

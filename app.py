@@ -4,6 +4,10 @@ import hmac
 from decimal import Decimal
 
 from db import get_connection, database
+from auth import auth, current_customer_id as customer_id
+from admin import admin
+from commands import register_commands
+from orders import restore_inventory, load_order
 
 import mysql.connector
 from dotenv import load_dotenv
@@ -26,10 +30,6 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true",
     MAX_CONTENT_LENGTH=65536,
 )
-
-
-def customer_id():
-    return session.get("customer_id", 1 if app.config["DEMO_MODE"] else None)
 
 
 def get_cart():
@@ -111,7 +111,7 @@ def template_context():
         count = sum(get_cart().values())
     except ValueError:
         count = 0
-    return {"demo_mode": app.config["DEMO_MODE"], "cart_count": count}
+    return {"demo_mode": app.config["DEMO_MODE"], "cart_count": count, "store_id": app.config["STORE_ID"]}
 
 
 
@@ -441,27 +441,6 @@ def order_success():
 
 
 
-def load_order(order_id, admin=False):
-    with database() as (_, cursor):
-        query = "SELECT order_id, customer_id, store_id, order_date, order_status, shipping_address FROM customer_orders WHERE order_id = %s"
-        params = (order_id,)
-        if not admin:
-            query += " AND customer_id = %s"
-            params += (customer_id(),)
-        cursor.execute(query, params)
-        order = cursor.fetchone()
-        if order is None:
-            abort(404)
-        cursor.execute("""
-            SELECT p.part_id, p.part_name, p.part_number, oi.quantity,
-                   oi.unit_price_at_order, oi.quantity * oi.unit_price_at_order AS subtotal
-            FROM order_items oi JOIN parts p ON p.part_id = oi.part_id
-            WHERE oi.order_id = %s ORDER BY oi.part_id
-        """, (order_id,))
-        items = cursor.fetchall()
-    return order, items, sum((item["subtotal"] for item in items), Decimal("0.00"))
-
-
 @app.route("/orders/<int:order_id>")
 def order_details(order_id):
     order, items, total = load_order(order_id)
@@ -548,35 +527,7 @@ def cancel_order(order_id):
             flash("Only placed orders can be cancelled. This order was not changed.", "warning")
             return redirect(url_for("order_history"))
 
-        # Find purchased products and quantities
-        cursor.execute("""
-            SELECT part_id, quantity
-            FROM order_items
-            WHERE order_id = %s
-            ORDER BY part_id
-        """, (order_id,))
-
-        items = cursor.fetchall()
-
-        if not items:
-            raise ValueError("Order has no items.")
-
-        # Restore stock to the original store
-        for item in items:
-            if item["quantity"] <= 0:
-                raise ValueError("Invalid purchased quantity.")
-            cursor.execute("""
-                UPDATE inventory
-                SET quantity_on_hand = quantity_on_hand + %s
-                WHERE store_id = %s AND part_id = %s
-            """, (
-                item["quantity"],
-                order["store_id"],
-                item["part_id"]
-            ))
-
-            if cursor.rowcount != 1:
-                raise ValueError("Could not restore inventory.")
+        restore_inventory(cursor, order)
 
         # Preserve order history, but mark the order cancelled
         cursor.execute("""
@@ -608,6 +559,12 @@ def cancel_order(order_id):
         if connection is not None and connection.is_connected():
             connection.close()
 
+
+
+app.register_blueprint(auth)
+app.register_blueprint(admin)
+app.config["AUTH_ENDPOINTS"] = ["auth.login"]
+register_commands(app)
 
 
 if __name__ == "__main__":

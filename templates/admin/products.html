@@ -1,0 +1,5 @@
+{% extends 'admin/base.html' %}
+{% block title %}Manage products{% endblock %}{% block heading %}Products{% endblock %}
+{% block admin_content %}
+<a class="btn btn-primary mb-3" href="{{ url_for('admin.edit_product') }}">Add product</a><div class="card overflow-hidden"><div class="table-responsive"><table class="table align-middle mb-0"><caption class="visually-hidden">Product management</caption><thead><tr><th>Product</th><th>Part number</th><th>Supplier</th><th>Condition</th><th>Price</th><th>Action</th></tr></thead><tbody>{% for part in products %}<tr><td>{{ part.part_name }}</td><td>{{ part.part_number }}</td><td>{{ part.supplier_name }}</td><td>{{ part.part_condition|capitalize }}</td><td>${{ '%.2f'|format(part.price) }}</td><td><a href="{{ url_for('admin.edit_product', part_id=part.part_id) }}" class="btn btn-outline-secondary btn-sm">Edit</a></td></tr>{% else %}<tr><td colspan="6">No products yet.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

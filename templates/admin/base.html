@@ -1,0 +1,6 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">STORE MANAGEMENT</p><h1>{% block heading %}Dashboard{% endblock %}</h1></div><span class="status">Manager access</span></div>
+<nav class="admin-tabs" aria-label="Administration">{% for endpoint, label in [('overview', 'Overview'), ('orders', 'Orders'), ('products', 'Products'), ('inventory', 'Inventory'), ('contacts', 'Customers & suppliers')] %}<a class="btn btn-sm {{ 'btn-primary' if request.endpoint == 'admin.' + endpoint else 'btn-outline-secondary' }}" href="{{ url_for('admin.' + endpoint) }}">{{ label }}</a>{% endfor %}</nav>
+{% block admin_content %}{% endblock %}
+{% endblock %}
