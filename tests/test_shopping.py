@@ -153,6 +153,29 @@ class ShoppingTests(unittest.TestCase):
         self.assertNotIn(b'SENSITIVE-CONNECTION-DETAILS', response.data)
         self.assertNotIn(b'Traceback', response.data)
 
+    def test_read_failures_log_codes_without_database_values(self):
+        for path, status in (('/parts', 500), ('/orders', 503), ('/catalog', 503)):
+            with self.subTest(path=path), self.assertLogs(app.logger, level='ERROR') as logs:
+                with patch('mysql.connector.connect', side_effect=mysql.connector.Error('PRIVATE-DATABASE-VALUE', errno=1045)):
+                    response = self.client.get(path)
+            self.assertEqual(response.status_code, status)
+            self.assertNotIn(b'PRIVATE-DATABASE-VALUE', response.data)
+            self.assertNotIn('PRIVATE-DATABASE-VALUE', '\n'.join(logs.output))
+            self.assertIn('1045', '\n'.join(logs.output))
+
+    def test_mutation_failures_log_codes_and_still_roll_back(self):
+        for path in ('/checkout/place-order', '/orders/7/cancel'):
+            self.checkout_session()
+            self.connection.reset_mock()
+            self.cursor.execute.side_effect = mysql.connector.Error('PRIVATE-DATABASE-VALUE', errno=1062)
+            with self.subTest(path=path), self.assertLogs(app.logger, level='WARNING') as logs:
+                response = self.post(path, checkout_token='a' * 64)
+            self.assertEqual(response.status_code, 302)
+            self.assertNotIn('PRIVATE-DATABASE-VALUE', '\n'.join(logs.output))
+            self.assertIn('1062', '\n'.join(logs.output))
+            self.connection.rollback.assert_called_once()
+            self.connection.commit.assert_not_called()
+
     def test_price_change_after_review_requires_new_confirmation(self):
         self.checkout_session()
         self.cursor.lastrowid = 15

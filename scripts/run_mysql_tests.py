@@ -5,6 +5,7 @@ The database user needs CREATE DATABASE permission on retail_auto_parts_test_*.
 """
 import os
 from pathlib import Path
+import secrets
 import sys
 import unittest
 from uuid import uuid4
@@ -33,6 +34,8 @@ def main():
         return 1
     os.environ['RUN_MYSQL_TESTS'] = '1'
     os.environ['TEST_MYSQL_DATABASE'] = name
+    # A clean clone needs no local Flask configuration to run isolated tests.
+    os.environ.setdefault('FLASK_SECRET_KEY', secrets.token_hex(32))
     from app import app
     app.config.update(MYSQL_DATABASE=name, TESTING=True, DEMO_MODE=True, STORE_ID=1)
     result = app.test_cli_runner().invoke(args=['init-empty-db'])

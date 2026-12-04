@@ -178,8 +178,8 @@ def get_parts():
 
         return jsonify(cursor.fetchall())
 
-    except mysql.connector.Error:
-        app.logger.exception("Database connection or query failed")
+    except mysql.connector.Error as error:
+        app.logger.error("Parts query failed (MySQL code %s)", error.errno)
         return jsonify({"error": "Unable to load parts"}), 500
 
     finally:
@@ -447,7 +447,9 @@ def place_demo_order():
         if connection is not None:
             connection.rollback()
 
-        app.logger.warning("Demo checkout failed: %s", error)
+        # Connector messages may contain database identifiers or rejected values.
+        app.logger.warning("Demo checkout failed (%s, MySQL code %s)",
+                           type(error).__name__, getattr(error, "errno", "n/a"))
 
         message = (
             str(error) if isinstance(error, ValueError)
@@ -520,8 +522,8 @@ def order_history():
 
         return render_template("orders.html", orders=orders)
 
-    except mysql.connector.Error:
-        app.logger.exception("Could not load order history")
+    except mysql.connector.Error as error:
+        app.logger.error("Order history failed (MySQL code %s)", error.errno)
         return database_error(mysql.connector.Error())
 
     finally:
@@ -582,11 +584,12 @@ def cancel_order(order_id):
         flash("Order cancelled. Stock has been restored.", "success")
         return redirect(url_for("order_history"))
 
-    except (mysql.connector.Error, ValueError):
+    except (mysql.connector.Error, ValueError) as error:
         if connection is not None:
             connection.rollback()
 
-        app.logger.exception("Order cancellation failed")
+        app.logger.warning("Order cancellation failed (%s, MySQL code %s)",
+                           type(error).__name__, getattr(error, "errno", "n/a"))
         flash("Unable to cancel the order. No changes were saved. Please try again.", "danger")
         return redirect(url_for("order_history"))
 

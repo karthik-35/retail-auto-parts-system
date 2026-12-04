@@ -1,50 +1,64 @@
 # Retail Auto Parts System
 
-A university Database Systems project built with Python, Flask, MySQL/InnoDB, Jinja HTML, Bootstrap 5, CSS, and JavaScript. It extends the original shopping application and preserves its route names and transactional checkout. Local URL: **http://127.0.0.1:5001**.
+A retail ordering backend built as part of a university team database project, emphasizing **atomic checkout, inventory consistency, and concurrent request handling**. Customers shop across stores; managers receive supplier stock, fulfill orders, review returns, and maintain a simulated payment ledger.
 
-The CSCE 4350.001 Fall 2026 project handout (provided as Project (3)(1).pdf) has now been reviewed. The required-feature completion work is tracked in the feature descriptions and tests below; final report and presentation deliverables also require the team’s own prior reports and contribution statements.
+**Stack:** Python · Flask · MySQL/InnoDB · explicit SQL · Jinja · Bootstrap · JavaScript.
 
-Phase III documentation: [requirements checklist](docs/phase-iii-checklist.md), [system manual](docs/system-manual.md), [implementation report](docs/phase-iii-report.md), and [demonstration/submission guide](docs/demonstration.md).
+## Engineering highlights
 
-## Features
+- **One checkout transaction:** the request token, order, historical-price line items, stock deductions, and pending demo payment commit together. A real payment-reference constraint failure tests rollback after earlier writes.
+- **Concurrency controls:** locking inventory reads and guarded decrements protect stock; parent-order locks serialize cancellation, return review, and supplier receipt. Real MySQL tests exercise competing buyers and duplicate submissions.
+- **Persistent replay protection:** a unique checkout token reuses the committed order for the same request. This is scoped idempotency, not a guarantee against purchases made with different tokens.
+- **Relational integrity:** composite inventory/item keys, foreign keys, enforced quantity/price checks, and saved purchase prices preserve relationships and past totals.
+- **Authorization:** customer-owned order queries, database-backed manager-role checks, hashed passwords, and CSRF-protected writes.
 
-- Homepage and consistent Home / Shop / Cart / My Orders navigation, responsive layouts, accessible labels, status badges, empty states, and feedback.
-- MySQL-backed catalog; search by product name or part number; name/price sorting; new/rebuilt and in-stock filters.
-- Session cart with add, increase, decrease, remove, stock checks, and a maximum of 10 units per product. Stock is checked again under locks at checkout.
-- Checkout with validated shipping address, saved order prices, atomic inventory deductions, and a persistent idempotency token to prevent simultaneous submissions from creating duplicate orders.
-- Order confirmation and customer-scoped details with products, part numbers, quantities, purchased prices, line subtotals, shipping address, and total.
-- Customer order history **excludes `CANCELLED` in SQL**. Cancellation commits before redirecting to `/orders`. Dynamic pages use `Cache-Control: no-store`; browser back/forward cache restores trigger a reload.
-- Cancellation is a CSRF-protected POST, requires confirmation, checks ownership and `PLACED` status, locks the order, and restores every inventory line in one transaction. Repeated/concurrent attempts cannot restore stock twice. Orders and items remain in MySQL for auditing.
-- Customer sign-in and manager sign-in using existing `customers` and `employees` tables and Werkzeug password hashes. Account changes clear the previous cart/session. Manager roles are read from MySQL on every admin request.
-- Customer returns: signed-in customers can request eligible quantities from their own shipped/delivered orders, view request history, and track manager decisions.
-- Supplier purchase orders: managers select a supplier/store, order parts at agreed unit costs, track status, and receive complete deliveries with one-time inventory additions.
-- Demo payments: checkout creates a pending payment atomically, customers see their own history, and managers review statuses and create intentional retries after failed attempts. No money or card information is handled.
-- Manager dashboard: summaries, all orders including cancelled ones, order details/status updates, return approval/rejection, add/edit products, stock by store with stale-update detection, and customer/supplier directories.
-- Parameterized SQL values, short-lived database connections, server-side validation, generic database-error pages, CSRF on all POSTs, local login throttling, and secure cookie defaults.
+**Team attribution:** built as part of the CSCE 4350.001 Database Systems team project (Fall 2026). This repository describes the team's system; it does not assign individual implementation ownership. Actual member contributions remain subject to team confirmation; see [academic context and attribution](#academic-context-and-attribution).
 
-## Existing local installation
+## Architecture and checkout
 
-Keep your existing `.env` and database. Do **not** re-import the schema or seed data.
-
-```sh
-cd /path/to/retail-auto-parts
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-flask --app app migrate
-python app.py
+```text
+Browser forms / GET /parts JSON
+    → Flask routes and auth/CSRF checks
+    → workflow modules and parameterized SQL
+    → short-lived MySQL connections → InnoDB tables
 ```
 
-The additive checkout-token migration was already applied to the development database during this implementation. Running `migrate` again is harmless for the documented table definition. `python app.py` binds to `127.0.0.1:5001`; debug mode is off by default. To reload automatically during local development:
+The application is a server-rendered Flask backend with a small catalog JSON endpoint. Blueprints organize manager, purchasing, payments, returns, delivery, and account workflows. Routes and SQL share modules; there is no separate controller/service/model stack.
 
-```sh
-flask --app app run --host 127.0.0.1 --port 5001 --debug
+```text
+POST /checkout/place-order
+  → validate CSRF, customer context, cart/address, session token, payment method
+  → BEGIN → reserve unique checkout token; lock/read its committed result
+  → existing order? reuse it; otherwise:
+  → SELECT inventory JOIN parts FOR UPDATE in ascending part_id order
+  → check availability and reviewed prices
+  → insert order + lines with unit_price_at_order; guarded stock decrements
+  → insert pending demo payment; link token to order
+  → COMMIT → clear cart → redirect to confirmation
 ```
 
-Stop the previously running project server with Ctrl-C before starting another. To diagnose a stale server, inspect `lsof -nP -iTCP:5001 -sTCP:LISTEN` and check that its working directory is this repository. A reloader normally has a parent and a child process; that does not itself indicate two application copies.
+Expected validation/database failures roll back all checkout writes and retain the cart. [Transaction design](docs/transactions.md) explains lock scope, isolation assumptions, cancellation, receiving, and retry limits.
+
+## Reliability evidence
+
+| Evidence in the repository | What it establishes |
+| --- | --- |
+| [Unit and mocked database suites](tests/) | Validation, authorization, HTTP/form behavior, and expected commit/rollback calls; these do not prove database transactions |
+| [Real MySQL suite](tests/test_mysql.py) | Saved prices, constraints, rollback after writes, duplicate checkout, competing buyers, cancellation races, supplier receipt races, and return/payment workflows |
+| [Rendered-form workflow](tests/test_mysql.py) | Application flows through Flask's test client and real SQL; it does not execute browser JavaScript |
+| [CI workflow](.github/workflows/ci.yml) | Clean dependency install, correctness lint, JavaScript syntax, and both test modes against disposable MySQL 8.4 LTS |
+
+Local verification on December 4, 2026: **135 unit/mocked tests and 74 real-MySQL tests passed**, including **19 concurrent-request cases**. See the [verification record](docs/engineering-review.md#verification-results) for environment and limits.
+
+Run `python -m unittest discover -s tests -v` for the fast suite and `python scripts/run_mysql_tests.py` for isolated MySQL tests. See [testing instructions and coverage boundaries](docs/testing.md). CI is configured here; a hosted CI result requires running the workflow on GitHub.
+
+**Current limitations:** local demonstration, simulated payments only, shared anonymous customer identity when demo mode is enabled, per-process login throttling, inherited database isolation, no automatic deadlock retry, no scale benchmarks, and no checked-in browser automation. Public deployment is not configured. Race tests exercise specific schedules and invariants; they are not a proof of every concurrent execution.
+
+[Setup](#fresh-installation) · [Tests](#tests) · [Schema](sql/README.md) · [System manual](docs/system-manual.md) · [Engineering review](docs/engineering-review.md)
 
 ## Fresh installation
 
-Python 3.11+ and MySQL 8.0.16+ with enforced CHECK constraints and InnoDB are expected. Development was verified on Python 3.14 and the local MySQL server. The three direct dependencies are pinned in `requirements.txt`; the existing virtual environment was preserved.
+Python 3.11+ and MySQL 8.0.16+ with enforced CHECK constraints and InnoDB are required by the code/schema. The verification environment uses Python 3.14 and MySQL 8.4 LTS. The three direct runtime dependencies are pinned in `requirements.txt`; transitive dependencies are not locked. There is no Node package installation or frontend build step.
 
 ```sh
 python3 -m venv .venv
@@ -52,18 +66,26 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-Create an **empty** schema named `retail_auto_parts` in MySQL Workbench, using `utf8mb4`. Configure a local MySQL account with access to that schema. Then copy `.env.example` to `.env` only if `.env` does not already exist and fill in your own settings. Generate the Flask secret locally, for example:
+Provision a local MySQL server and an account with access to a new **empty** `retail_auto_parts` schema. Workbench or the MySQL CLI can create it:
+
+```sql
+CREATE DATABASE retail_auto_parts CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+```
+
+Use your own local account and credentials; none are supplied. The account needs schema DDL permissions for initialization/migration and ordinary read/write permissions to run the application. Then copy `.env.example` to `.env` only if `.env` does not already exist and fill in your own settings. Generate the Flask secret locally, for example:
 
 ```sh
 python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-Store that value only in `.env`. Never paste it into source code, screenshots, issues, or commits.
+Replace the placeholder `FLASK_SECRET_KEY` in `.env` with that value and fill in the MySQL credentials. Do not use the example placeholders as real credentials. Store the secret only in `.env`. Never paste it into source code, screenshots, issues, or commits.
 
 ```sh
 flask --app app init-empty-db
 python app.py
 ```
+
+Open **http://127.0.0.1:5001**. Flask serves both backend routes and frontend templates/static assets. No separate frontend server is needed. For a disposable test database instead of a native MySQL installation, see [Docker testing](docs/testing.md#disposable-mysql-with-docker).
 
 `init-empty-db` refuses any non-empty schema. It imports the schema snapshot, applies the additive migration, and inserts synthetic demo rows. Demo and manager passwords start disabled. DDL is not transactional in MySQL: if initialization fails, inspect the new schema; do not attempt to reset an existing database.
 
@@ -80,9 +102,66 @@ python app.py
 
 `.env`, `.venv`, Python caches, logs, OS metadata, and credential files are excluded by `.gitignore`.
 
+## Existing local installation
+
+Keep your existing `.env` and database. Do **not** re-import the schema or seed data.
+
+```sh
+cd /path/to/retail-auto-parts-system
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+flask --app app migrate
+python app.py
+```
+
+Apply the additive checkout-token migration to each existing installation. Running `migrate` again is harmless for the documented table definition; it does not repair incompatible pre-existing tables. `python app.py` binds to `127.0.0.1:5001`; debug mode is off by default. To reload automatically during local development:
+
+```sh
+flask --app app run --host 127.0.0.1 --port 5001 --debug
+```
+
+Stop the previously running project server with Ctrl-C before starting another. To diagnose a stale server, inspect `lsof -nP -iTCP:5001 -sTCP:LISTEN` and check that its working directory is this repository. A reloader normally has a parent and a child process; that does not itself indicate two application copies.
+
+## Tests
+
+Install development checks and run the mocked/pure-unit suite without MySQL:
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
+node --check static/app.js
+python -m unittest discover -s tests -v
+```
+
+Real transaction and concurrency coverage runs separately:
+
+```sh
+python scripts/run_mysql_tests.py
+```
+
+The MySQL runner creates a unique `retail_auto_parts_test_<random>` schema, initializes the tracked schema/migration/seed, and uses synthetic fixtures only. It requires `CREATE DATABASE` and DDL/read/write permissions on those test schemas, retains them for inspection, and refuses a development schema. It generates a temporary Flask signing secret if none is configured. Never enable `RUN_MYSQL_TESTS` manually against an existing database.
+
+See [testing.md](docs/testing.md) for Docker commands, suite classification, named concurrency/rollback regressions, and verification results. Historical course verification is recorded in the [Phase III report](docs/phase-iii-report.md); its temporary browser harness and screenshots are not included here and are not claimed as reproducible current coverage.
+
+## Features
+
+- Homepage and consistent Home / Shop / Cart / My Orders navigation, responsive layouts, accessible labels, status badges, empty states, and feedback.
+- MySQL-backed catalog; search by product name or part number; name/price sorting; new/rebuilt and in-stock filters.
+- Session cart with add, increase, decrease, remove, stock checks, and a maximum of 10 units per product. Stock is checked again under locks at checkout.
+- Checkout with validated shipping address, saved order prices, atomic inventory deductions, and a persistent idempotency token to prevent simultaneous submissions from creating duplicate orders.
+- Order confirmation and customer-scoped details with products, part numbers, quantities, purchased prices, line subtotals, shipping address, and total.
+- Customer order history **excludes `CANCELLED` in SQL**. Cancellation commits before redirecting to `/orders`. Dynamic pages use `Cache-Control: no-store`; browser back/forward cache restores trigger a reload.
+- Cancellation is a CSRF-protected POST, requires confirmation, checks ownership and `PLACED` status, locks the order, and restores every inventory line in one transaction. Repeated/concurrent attempts cannot restore stock twice. Orders and items remain in MySQL for auditing.
+- Customer sign-in and manager sign-in using existing `customers` and `employees` tables and Werkzeug password hashes. Account changes clear the previous cart/session. Manager roles are read from MySQL on every admin request.
+- Customer returns: signed-in customers can request eligible quantities from their own shipped/delivered orders, view request history, and track manager decisions.
+- Supplier purchase orders: managers select a supplier/store, order parts at agreed unit costs, track status, and receive complete deliveries with one-time inventory additions.
+- Demo payments: checkout creates a pending payment atomically, customers see their own history, and managers review statuses and create intentional retries after failed attempts. No money or card information is handled.
+- Manager dashboard: summaries, all orders including cancelled ones, order details/status updates, return approval/rejection, add/edit products, stock by store with stale-update detection, and customer/supplier directories.
+- Parameterized SQL values, short-lived database connections, server-side validation, generic database-error pages, CSRF on all POSTs, local login throttling, and HttpOnly/SameSite cookies (Secure is opt-in for HTTPS).
+
 ## Account and admin setup
 
-The existing local account passwords were not changed. Their stored formats were not compatible with Werkzeug's supported `scrypt:` / `pbkdf2:` hashes, so they are deliberately rejected by the login form. Enable an existing account with a password you choose at the hidden terminal prompt:
+Seeded account passwords are disabled. Only supported Werkzeug `scrypt:` / `pbkdf2:` hashes can authenticate; placeholder and plaintext values are rejected. Enable an existing account with a password you choose at the hidden terminal prompt:
 
 ```sh
 flask --app app set-password --account employee --username YOUR_EXISTING_MANAGER_USERNAME
@@ -108,7 +187,7 @@ New customers use **Sign in → Create an account** (`/register`). Signup record
 
 Signed-in customers edit their own contact details at **My Account** (`/account`). A new checkout can use their saved default address, which remains visible for review and editing. Updating a profile never rewrites a past order’s address, purchased prices, or password.
 
-**Change store** (`/stores`) lists all locations from MySQL. Selecting another store clears the cart and invalidates the checkout review; catalog stock, cart limits, and checkout deductions use that location. Cancellation and returns restore the original order’s store even if the customer later selects another location. The default is `STORE_ID`; the branch choice is per browsing session and is cleared on sign-in/sign-out. The existing database has two stores; no real stores or customer records were created during implementation.
+**Change store** (`/stores`) lists all locations from MySQL. Selecting another store clears the cart and invalidates the checkout review; catalog stock, cart limits, and checkout deductions use that location. Cancellation and returns restore the original order’s store even if the customer later selects another location. The default is `STORE_ID`; the branch choice is per browsing session and is cleared on sign-in/sign-out. The synthetic seed includes two stores.
 
 This feature uses existing tables with no migration. Its passing isolated test schema was `retail_auto_parts_test_68e3b155eaf4`.
 
@@ -202,59 +281,7 @@ Checkout also remembers the displayed product prices in the signed session. If a
 
 Customer order details remain accessible to their owner for a known cancelled order URL, with a cancelled notice; the customer history never lists it. Admin history intentionally includes cancelled records. Product prices on existing orders are read from `order_items.unit_price_at_order`, even after the catalog price changes.
 
-The checkout is a course demonstration and **collects no payment**. Real payment/refund processing, supplier payment/notification processing, partial supplier receipts, email delivery, self-service password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
-
-## Tests
-
-Fast unit/regression suite, with mocked database connections and no development-data writes:
-
-```sh
-python -m unittest discover -s tests -v
-```
-
-The integration tests are skipped by this command unless explicitly enabled by the isolated runner. To test real MySQL transactions, constraints, joins, commits, and concurrent requests:
-
-```sh
-python scripts/run_mysql_tests.py
-```
-
-The runner creates a unique `retail_auto_parts_test_<random>` schema, imports synthetic fixtures, and points the test app at it. It requires permission to create a schema. It never uses development records for mutations, never drops tables, and retains the isolated schema for inspection. Each run prints its schema name. Do not set `RUN_MYSQL_TESTS` or point tests at your development schema manually.
-
-Verification completed during implementation:
-
-- 133 unit tests passed; 74 real-MySQL integration tests passed (207 total).
-- The final full regression run used `retail_auto_parts_test_656a99ceb102` after tightening report/delivery date validation to accept only calendar dates that browser date fields can display.
-- Delivery tests covered the rendered scheduling-to-fulfillment flow, own-customer access, readonly final records, invalid dates, unique tracking failures, stale edits, simultaneous creation, and scheduling/cancellation races. The passing isolated schema was `retail_auto_parts_test_49a0b72b4ecb`.
-- Report tests verified leap years and year/month/week boundaries, start/end timestamps, store scoping, cancelled-order separation, saved prices, payment join duplication, inactive personnel, and purchase activity. The passing isolated schema was `retail_auto_parts_test_230c47ab0eaf`.
-- Employee/store administration covered staff login and store scoping, password preservation, deactivation with retained purchase history, stale roles, self-demotion prevention, and concurrent store creation. The passing isolated schema was `retail_auto_parts_test_ba53c9bfafa4`.
-- Checkout created orders/items and deducted stock; price snapshots and totals were correct.
-- Two simultaneous checkout POSTs created one order and deducted stock once; competing customers could not oversell the last units.
-- Two simultaneous cancellations, including a customer/admin race, restored stock once.
-- Missing inventory and reduced stock rolled back multi-table operations.
-- Cancelled orders disappeared after redirect and reload, while order/items remained in MySQL.
-- Other customers could not view/cancel orders; shipped/delivered orders could not be cancelled.
-- Admin authorization, CSRF, valid status transitions, product edits, stock edits, and stale-count protection passed.
-- Returns covered login/ownership, shipped/delivered eligibility, invalid/excess quantities, per-item pending limits, stale-form replay, partial returns, and legacy approved/completed quantities.
-- Concurrent duplicate return requests created one pending row; concurrent approvals restored stock once; approval/rejection races committed one decision.
-- Return approval used the original store, preserved payments, and rolled back on missing inventory or database errors.
-- Supplier orders covered validation, supplier membership, authenticated creator attribution, saved costs, list/detail pages, duplicate creation protection, authorization, and CSRF.
-- Concurrent receipt, receipt/cancellation races, and two separate deliveries of the same part passed for existing and newly created inventory rows.
-- A failing later purchase-order line rolled back earlier stock additions and status changes; correcting the synthetic problem allowed a successful one-time retry.
-- Payments covered atomic checkout records, selected methods, server-computed amounts/references, customer ownership, manager authorization, CSRF, status filters, valid/invalid transitions, and saved order totals.
-- Concurrent payment retries, stale-form replay, competing status decisions, duplicate legacy attempts, and cancellation/payment races preserved transaction invariants. A real unique-reference constraint failure rolled back the whole checkout and permitted retry.
-- The full workflow submits rendered HTML forms, including their actual CSRF tokens, selected options, and externally associated inventory inputs. It creates synthetic customer/manager accounts through the supported local CLI, signs in through the login form, receives supplier stock, shops, checks out, fulfills an order, approves a return, reviews/retries payments, cancels a second order, and signs out. Inventory is checked after every stock-changing step.
-- Every POST route rejects missing and incorrect CSRF tokens. A manager whose database role changes to Staff loses access to every admin route, including with an existing session. Duplicate and invalid local account creation preserve the original account and credentials.
-- New checkout regressions cover price changes between review and submission, transaction rollback and fresh confirmation, invalid-address draft preservation/token rejection, and visible stock-shortage recovery.
-- Customer HTTP pages were read against the development database; its five pre-existing cancelled orders were excluded.
-- For the returns, supplier-order, payment, and end-to-end milestones, fingerprints of all rows in the 14 existing development tables matched before and after testing, including credentials, payments, and the existing return request.
-- The stale project server was restarted on port 5001 and the final routes, static assets, and CSRF form markup were checked over HTTP.
-- Earlier milestones had no browser access. This assignment review added a successful headless Chrome pass against a synthetic database: signup/login, store-change confirmation, cart/checkout JavaScript, delivery planning, fulfillment confirmation and customer tracking. Sixteen pages passed at 1365/390/320 pixels with no page overflow or JavaScript errors; account/report/delivery screenshots were reviewed at desktop and mobile sizes. A full human usability/accessibility and alternate-browser pass remains.
-
-The test runs created `retail_auto_parts_test_c269da1c8031` and `retail_auto_parts_test_d7f289d78a23`. The returns milestone also created `retail_auto_parts_test_55bee58da8a8`; supplier-order tests used `retail_auto_parts_test_cd4531a24137`, and payment tests used `retail_auto_parts_test_3ffd16c05973`. These schemas contain only synthetic test data and are intentionally retained for inspection.
-
-The end-to-end milestone used `retail_auto_parts_test_397c7dcfe062` while developing the form harness; the final 60-test passing run used `retail_auto_parts_test_f0248faa8fb4`. These are also retained. No schema migration or new dependency was needed.
-
-**Verification boundary:** the Python suites automate Flask HTTP requests, rendered form wiring, SQL constraints, and transactions. A separate temporary headless Chrome harness additionally checked JavaScript, selected confirmation dialogs, and desktop/mobile layouts in an isolated schema. Full keyboard/screen-reader usability, real devices, Safari/Firefox, back/forward-cache interaction and presentation rehearsal remain manual. Customer signup is available at `/register`; web signup and local account creation are tested. All 14 development tables matched their pre-review row fingerprints, including existing credentials. Browser tools, screenshots and test logs were kept outside the repository and are not application dependencies.
+The checkout is a demonstration and **collects no payment**. Real payment/refund processing, supplier payment/notification processing, partial supplier receipts, email delivery, self-service password recovery, and public deployment are not implemented. Existing tables/data for those areas are preserved. Product removal is omitted to protect historical foreign-key relationships; managers can edit products and set stock to zero.
 
 ## Demonstration and screenshots
 
@@ -273,20 +300,35 @@ Use synthetic data or the isolated test schema for order creation/cancellation s
 ## Project layout
 
 ```text
-app.py                 Existing customer routes, cart, checkout, CSRF, error handling
-admin.py               Manager-only dashboard and maintenance routes
-auth.py                Login/logout, customer context, role checks
-orders.py              Shared order reads, stock restoration, status transitions
-returns.py             Customer return requests, history, and transactional review
-purchasing.py          Manager purchase-order creation, tracking, receiving, cancellation
-payments.py            Demo payment history, transactional attempts, manager status review
-db.py                  MySQL connections and transaction context manager
-commands.py            Safe initialization, migration, local account commands
-templates/             Shared layout, storefront, account, and admin pages
-static/                Application CSS and confirmation/submission JavaScript
-sql/                   Schema snapshot, additive migration, synthetic seed
-scripts/               Isolated MySQL test runner
-tests/                 Mock-based and opt-in MySQL regression tests
+.github/workflows/ci.yml  Dependency, lint, mocked, and real-MySQL checks
+app.py                   Customer routes, cart, checkout, CSRF, error handling
+auth.py                  Login/logout, customer context, role checks
+admin.py                 Manager dashboard, product/inventory/order routes
+customers.py             Signup, profiles, and store selection
+management.py            Employee/store administration and staff workspace
+orders.py                Shared order reads, cancellation, status transitions
+returns.py               Return requests and transactional review
+purchasing.py            Supplier orders and atomic whole-order receiving
+payments.py              Simulated payment ledger and attempt/status rules
+deliveries.py            Delivery scheduling and customer tracking
+reporting.py             Dated parts, order, and employee reports
+db.py                    Connections and transaction context manager
+commands.py              Initialization, migration, local account commands
+sql/                     Schema, additive migration, synthetic seed
+tests/                   Pure-unit, mocked database, and real-MySQL tests
+scripts/run_mysql_tests.py  Isolated schema initialization and test runner
+templates/               Jinja storefront, account, staff, and admin pages
+static/                  CSS/JavaScript and vendored Bootstrap with license
+docs/                    Engineering notes, testing, and academic deliverables
+compose.yaml             Disposable MySQL 8.4 test service
+requirements*.txt        Pinned direct runtime/development dependencies
+pyproject.toml           Python correctness lint configuration
 ```
 
-No remote push is performed by the setup or test commands.
+## Academic context and attribution
+
+Built as part of a team university Database Systems project, **CSCE 4350.001, Fall 2026**. The original project and relational schema form the foundation for the workflows described here. Available Git history records commits under one author identity; that does not establish sole authorship or who completed each team component. Do not infer individual ownership from this README or assign earlier planned responsibilities as completed work.
+
+The existing [implementation report](docs/phase-iii-report.md#submission-and-contributions) requires each member's actual work and supporting evidence to be confirmed. No confirmed per-member contribution roster is present in the tracked materials. Obtain team confirmation and verify course publication rules before making the source public.
+
+Academic materials remain available: [requirements checklist](docs/phase-iii-checklist.md), [system manual](docs/system-manual.md), [implementation report](docs/phase-iii-report.md), and [demonstration/submission guide](docs/demonstration.md). These preserve course requirements, report assembly status, and submission responsibilities. This portfolio presentation does not claim those deliverables have been submitted or that contribution verification is complete.
