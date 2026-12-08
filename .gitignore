@@ -16,3 +16,12 @@ htmlcov/
 .aws/
 .codex/
 .agents/
+# Keep local database exports out of the portfolio; tracked sql/ stays visible.
+/backups/
+/dumps/
+*.sql.gz
+*.sql.bz2
+*.sql.xz
+*.dump
+*.sqlite
+*.sqlite3

@@ -106,6 +106,21 @@ Ten live, read-only HTTP checks passed on `127.0.0.1:5001`. All 14 development t
 
 Use [the demonstration checklist](demonstration.md) to rehearse the PPT/Zoom demonstration and capture sanitized evidence. Each member must follow the handout’s individual Canvas submission instruction. The final report needs the complete confirmed earlier reports and the team’s actual Phase III contribution statement.
 
-For each member, record: name, completed Phase III work, relevant files/commits/tests, demonstration responsibility, and confirmation by that member. Do not copy planned Phase I responsibilities as if they were verified Phase III accomplishments. These details remain pending team confirmation.
+For each member, record: name, completed Phase III work, relevant files/commits/tests, demonstration responsibility, and confirmation by that member. Do not copy planned Phase I responsibilities as if they were verified Phase III accomplishments. The complete team roster and other members' contribution statements remain to be added; the repository owner's own statement is recorded below.
 
 Generate the source appendix from the reviewed commit with `git archive`; do not zip the entire working directory. The archive should contain application code, templates/static assets, SQL, tests, documentation, requirements and `.env.example`, with no `.env`, virtual environment, logs, caches or database exports.
+
+### Technical contribution statement
+
+Karthik (`karthik-35`) confirmed on December 8, 2026 that he personally implemented the substantial technical components below across the project. This statement records his completed work, rather than inferring it from a planned responsibility list or Git author metadata. The overall project remains a university team project, and other members retain credit for their contributions.
+
+| Personal technical contribution | Relevant implementation and evidence |
+| --- | --- |
+| MySQL relational schema and database setup | `sql/schema.sql`, `sql/001_checkout_requests.sql`, `sql/seed.sql`, `commands.py`, `db.py` |
+| Flask backend/API implementation | `app.py` and the workflow blueprints; HTML routes and the `GET /parts` JSON endpoint |
+| Transactional checkout, inventory consistency, rollback/error handling, and idempotent requests | `app.py`, `orders.py`, `db.py`, and the checkout-token migration; transaction boundaries documented in `docs/transactions.md` |
+| Concurrency/race-condition testing, unit tests, and real-MySQL integration tests | `tests/`, including `tests/test_mysql.py`, and `scripts/run_mysql_tests.py` |
+| CI and reproducibility improvements | `.github/workflows/ci.yml`, `compose.yaml`, dependency/check configuration, and the isolated MySQL runner |
+| Documentation and setup improvements | `README.md`, `docs/`, `.env.example`, and SQL setup instructions |
+
+This contribution statement does not claim exclusive ownership of the project. Separately, on December 8, 2026, the repository owner confirmed teammate agreement to public release and course permission for public source publication without additional restrictions. At the owner's direction, the application remains without a project-wide open-source license; third-party attribution and licenses are preserved.

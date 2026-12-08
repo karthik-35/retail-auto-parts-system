@@ -70,15 +70,17 @@ Added CI installs runtime/development dependencies, checks Python correctness an
 
 Direct dependencies, major CI action versions, Python/Node versions, and the MySQL LTS series are specified. Transitive Python packages and the database image digest remain unlocked; the environment is reproducible by documented procedure, not bit-for-bit identical. There is no frontend package/lockfile or production build command. No tracked generated output is required by CI.
 
-## Attribution and publication blockers
+## Attribution and publication clearance
 
-Existing academic documents consistently describe the team's project and explicitly require confirmation of actual per-member work. All 16 available commits share one author identity; this is evidence about Git metadata, not proof of individual implementation ownership. No confirmed member-by-member contribution roster is tracked. The presentation therefore uses “built as part of a team project” and preserves the pending contribution-confirmation requirement.
+December 8 update: the repository owner explicitly confirmed his substantial technical implementation work. The [current contribution statement](phase-iii-report.md#technical-contribution-statement) records the schema/setup, Flask backend/API, transactional checkout, inventory consistency, rollback, idempotency, tests, CI/reproducibility, and documentation work. The overall project remains a team/course project, with other members retaining credit for their contributions.
 
-Recommend using this repository for a backend/database project portfolio after the changes are reviewed and these publication prerequisites are resolved:
+The owner also confirmed teammate agreement to public release and course permission for public source publication without additional restrictions. This resolves the publication prerequisites raised in the December 4 review. A complete teammate contribution roster is not supplied, and no teammate names or responsibilities have been invented or removed. Git author metadata alone is not treated as proof of sole authorship.
 
-1. Confirm teammates' consent, accurate member credit, and course/university source-publication rules. No publication permission or individual contribution ownership has been inferred.
-2. Decide any source license jointly with the rights holders; no project-wide license is currently tracked. The vendored Bootstrap license is retained. A missing project license is a reuse/rights decision, not a runtime correctness failure.
-3. Run the newly added workflow on GitHub after an approved commit/push. Local verification does not supply a hosted CI result. Review the final tree and history before publication; this review did not change visibility.
+The owner has authorized publication after the final validation and hosted CI checks:
+
+1. Preserve team attribution and the owner's specific technical contribution statement.
+2. Add no project-wide open-source license or additional reuse permission, as directed by the owner. Preserve the vendored Bootstrap license and all third-party notices.
+3. Commit and push the reviewed release changes, verify the resulting GitHub Actions run, and change visibility only after that commit passes CI. See the [release audit](public-release-audit.md) for local validation and the release gate.
 
 Remaining production limitations listed above are not blockers to publishing source honestly as an academic engineering project. They are blockers to presenting it as production-ready or deploying it publicly without further work.
 

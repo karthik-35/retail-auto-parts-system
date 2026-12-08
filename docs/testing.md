@@ -80,4 +80,4 @@ These cases establish observed outcomes for their fixtures and schedules. They d
 
 ## Verification record
 
-Current review results are recorded in [engineering-review.md](engineering-review.md). Counts distinguish passed mocked/pure-unit cases from opt-in database cases. Hosted GitHub Actions execution is separate from local verification; adding a workflow does not establish that it has already passed on GitHub.
+The December 8 release checks are recorded in [public-release-audit.md](public-release-audit.md); the December 4 implementation assessment is in [engineering-review.md](engineering-review.md). Counts distinguish passed mocked/pure-unit cases from opt-in database cases. Hosted GitHub Actions execution is separate from local verification; the release audit links the observed successful run for the existing source commit.
